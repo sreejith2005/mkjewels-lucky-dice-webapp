@@ -17,7 +17,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
 3. Review the `CONFIG` block at the top of the file. The settings are campaign dates, coupon validity (default 30 days), branches, store time slots, slot capacity and closed weekdays.
 4. In the editor, choose the function **`setup`** and click **Run**. Approve the permissions prompt (it only uses this Sheet).
    This creates these tabs: `Dashboard`, `Participants`, `Guest_Rolls`, `Online_Claims`, `Store_Visits`, `Redemptions`, `Staff`, `Audit_Log`.
-5. Open the **Staff** tab. It contains `ADMIN01` with a random PIN. The whole team can share this one login: keep its Branch as `ALL`, set a long numeric PIN (8+ digits), and enter each salesperson's name when redeeming. If you prefer separate logins, add one row per person:
+5. Open the **Staff** tab. It contains `ADMIN01` with a random PIN. The whole team can share this one login: keep its Branch as `ALL`, and set a long numeric PIN (8+ digits). If you prefer separate logins, add one row per person:
    `Staff_ID | Name | PIN | Role | Branch | Active`
    Branch is one of `BANDRA, ANDHERI, ZAVERI, CGROAD, SINDHUBHAVAN`, or `ALL`. Set Active to `NO` to revoke access immediately.
    If a PIN should start with 0, format the PIN column as plain text first.
@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-3","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-4","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -57,7 +57,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 247 backend checks + 30 checks at 20,000 participants + physics planner checks
+npm test                  # 268 backend checks + 30 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -120,7 +120,9 @@ Then:
 - One coupon per roll and one per mobile number per campaign. A number that already has a coupon can't claim another, and its coupon is never shown to someone else.
 - The same device always gets the same unclaimed roll. Limit: clearing browser data or using private mode allows a new roll, but each mobile number still gets only one coupon.
 - One redemption per coupon, across online and in-store.
-- Scanning a QR never marks anything. Only an authenticated staff tap does.
+- **A scan in the signed-in staff portal redeems the coupon straight away**, with no branch or form. This can't be undone in the app. Opening a QR link any other way (for example with a phone camera) never redeems it.
+- The staff camera stops after each scan. Each scan has its own ID (`Scan_ID` in `Redemptions`), so retrying after a lost connection shows the original success instead of "already used".
+- If a QR can't be scanned, staff can search by coupon code or mobile number and tap **Redeem coupon** once.
 - Staff sessions are signed and expire after 12 hours, and deactivating a staff row revokes access at once.
 - Login brute force is rate-limited, and every action is written to `Audit_Log`.
 - Text that looks like a formula or HTML is neutralised before it reaches the Sheet.
@@ -128,7 +130,7 @@ Then:
 **Sheet tabs for your team:**
 - `Guest_Rolls` has every roll made before the form (`UNCLAIMED` or `CLAIMED`). It's created automatically. Run `setup` once to add these totals to `Dashboard`; it doesn't delete customer data.
 - `Online_Claims` and `Store_Visits` have **Assigned_To** and **Follow_Up_Notes** columns for the online salesperson and the store team.
-- `Dashboard` updates live: registrations, games, jackpots, enquiries, bookings, visits, redemptions, sales, discount given, and discount distribution.
+- `Dashboard` updates live: registrations, games, jackpots, enquiries, bookings, visits, redemptions, sales, discount given, and discount distribution. Scanning doesn't ask for visit, branch or invoice details, so new redemptions don't add to the visit, sales or discount-given totals. Branch is filled in only for staff logins tied to one branch.
 
 ---
 
@@ -146,7 +148,7 @@ Then:
 ```
 backend/Code.gs            Apps Script API + Sheet setup + dashboard
 index.html, src/main.js    Customer experience
-staff.html, src/staff.js   Staff scanner, check-in and redemption
+staff.html, src/staff.js   Staff scanner (a scan redeems at once) and search
 src/dice/                  3D stage, physics planner, procedural gold & velvet textures, no-WebGL fallback
 src/lib/                   audio synthesis, haptics, QR, coupon PNGs, calendar, phone validation
 tests/                     backend business-rule tests, 20k-participant scale test, physics tests

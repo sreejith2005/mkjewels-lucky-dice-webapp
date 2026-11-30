@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.11.30-3';
+const VERSION = '2026.11.30-4';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -56,7 +56,7 @@ const SHEETS = {
   ROLLS: { name: 'Guest_Rolls', headers: ['Roll_ID', 'Rolled_At', 'Campaign_ID', 'Player_Hash', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Status', 'Claimed_At', 'Customer_ID', 'Coupon_Code', 'Source'] },
   ONLINE: { name: 'Online_Claims', headers: ['Online_Claim_ID', 'Submitted_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'PINCODE', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Product_Interest', 'Contact_Method', 'Preferred_Date', 'Preferred_Time', 'Notes', 'Claim_Status', 'Lead_Status', 'Assigned_To', 'Follow_Up_Notes'] },
   STORE: { name: 'Store_Visits', headers: ['Appointment_ID', 'Booked_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Branch_ID', 'Branch', 'Branch_City', 'Appointment_Date', 'Appointment_Time', 'Product_Interest', 'Notes', 'Appointment_Status', 'Reschedule_Count', 'Visit_ID', 'Visited_At', 'Checked_In_By', 'Assigned_To', 'Follow_Up_Notes'] },
-  REDEMPTIONS: { name: 'Redemptions', headers: ['Redemption_ID', 'Redeemed_At', 'Coupon_Code', 'Customer_ID', 'Full_Name', 'Mobile', 'Offer_Percent', 'Channel', 'Branch', 'Invoice_No', 'Jewellery_Category', 'Salesperson', 'Original_Making_Charges', 'Discount_Amount', 'Final_Making_Charges', 'Invoice_Value', 'Redeemed_By'] },
+  REDEMPTIONS: { name: 'Redemptions', headers: ['Redemption_ID', 'Redeemed_At', 'Coupon_Code', 'Customer_ID', 'Full_Name', 'Mobile', 'Offer_Percent', 'Channel', 'Branch', 'Invoice_No', 'Jewellery_Category', 'Salesperson', 'Original_Making_Charges', 'Discount_Amount', 'Final_Making_Charges', 'Invoice_Value', 'Redeemed_By', 'Scan_ID'] },
   STAFF: { name: 'Staff', headers: ['Staff_ID', 'Name', 'PIN', 'Role', 'Branch', 'Active'] },
   AUDIT: { name: 'Audit_Log', headers: ['Timestamp', 'Actor', 'Action', 'Reference', 'Details'] }
 };
@@ -82,7 +82,8 @@ const ACTIONS = {
   register: actRegister_, restore: actRestore_, roll: actRoll_,
   resolve: actResolve_, submitOnline: actSubmitOnline_, availability: actAvailability_,
   bookStore: actBookStore_, cancelStore: actCancelStore_, referrer: actReferrer_, logClientError: actLogClientError_,
-  staffLogin: actStaffLogin_, staffLookup: actStaffLookup_, staffVisit: actStaffVisit_, staffRedeem: actStaffRedeem_
+  staffLogin: actStaffLogin_, staffLookup: actStaffLookup_, staffVisit: actStaffVisit_, staffRedeem: actStaffRedeem_,
+  staffScan: actStaffScan_
 };
 
 function handleRequest_(action, p) {
@@ -523,14 +524,41 @@ function actStaffVisit_(p) {
   return { record: staffRecord_(participantByCoupon_(code)) };
 }
 
+/**
+ * Staff scanned a customer QR: redeem it at once (no branch, no form). Only a real QR token works here,
+ * never a typed coupon code or mobile number. Returns only what the confirmation screen needs.
+ */
+function actStaffScan_(p) {
+  const staff = verifyStaff_(p.staffToken);
+  const q = String(p.qr || '').trim();
+  const m = q.match(/[?&]t=([A-Za-z0-9_-]+)/);
+  const ctx = participantByToken_(m ? m[1] : q);
+  const red = redeemCoupon_(staff, { couponCode: ctx.row.Coupon_Code, channel: ctx.kind, scanId: p.scanId });
+  return { redeemed: { name: red.Full_Name, mobileEnd: String(red.Mobile).slice(-4), offer: Number(red.Offer_Percent), couponCode: red.Coupon_Code, at: red.Redeemed_At } };
+}
+
 function actStaffRedeem_(p) {
   const staff = verifyStaff_(p.staffToken);
+  const red = redeemCoupon_(staff, p);
+  return { redemption: red, record: staffRecord_(participantByCoupon_(red.Coupon_Code)) };
+}
+
+/**
+ * One redemption per coupon. `scanId` (random, one per scan or tap) makes retries safe: if the first reply was
+ * lost, the same staff login retrying with the same scanId gets the original redemption, not "already redeemed".
+ */
+function redeemCoupon_(staff, p) {
   const code = String(p.couponCode || '').trim().toUpperCase();
   const mc = p.makingCharges === '' || p.makingCharges == null ? null : Number(p.makingCharges);
   const inv = p.invoiceValue === '' || p.invoiceValue == null ? null : Number(p.invoiceValue);
   if (mc !== null && !(mc > 0 && mc < 1e9)) fail_('Enter valid making charges.', 'AMOUNT');
   if (inv !== null && !(inv > 0 && inv < 1e10)) fail_('Enter a valid invoice value.', 'AMOUNT');
   const channel = p.channel === 'ONLINE' ? 'ONLINE' : 'STORE';
+  const scanId = /^[A-Za-z0-9-]{16,64}$/.test(String(p.scanId || '')) ? String(p.scanId) : '';
+  const by = staff.id + ' (' + staff.name + ')';
+  const earlier = function () {
+    return scanId ? findRows_(SHEETS.REDEMPTIONS, 'Coupon_Code', code).filter(function (r) { return r.Scan_ID === scanId && r.Redeemed_By === by; })[0] : null;
+  };
   const check = function (row) {
     if (!row) fail_('Coupon not found.', 'NOT_FOUND');
     const status = couponStatus_(row);
@@ -538,12 +566,20 @@ function actStaffRedeem_(p) {
     if (status === 'EXPIRED') fail_('This coupon expired on ' + row.Coupon_Expiry_Date + '.', 'EXPIRED');
     return row;
   };
-  // Outside the lock: fail fast on unknown, redeemed or expired coupons.
-  check(participantByCoupon_(code));
+  // Outside the lock: fail fast on unknown, redeemed or expired coupons (unless this is a retry).
+  const first = participantByCoupon_(code);
+  if (!first || !earlier()) check(first);
   const branch = channel === 'ONLINE' ? { name: 'Online' } : ((staff.branch && staff.branch !== 'ALL') ? branch_(staff.branch) : (p.branchId ? branch_(p.branchId) : { name: '' }));
 
-  const red = withLock_(function () {
-    const row = check(participantByCoupon_(code));   // re-check inside the lock: one redemption per coupon
+  return withLock_(function () {
+    const found = participantByCoupon_(code);
+    const done = found && earlier();
+    if (done) {
+      // Retry. Also finishes the job if the first attempt stopped between the two writes.
+      if (found.Coupon_Status !== 'REDEEMED') updateParticipant_(found, { Coupon_Status: 'REDEEMED', Redeemed_At: done.Redeemed_At, Redeemed_By: by });
+      return done;
+    }
+    const row = check(found);   // re-check inside the lock: one redemption per coupon
     const offer = Number(row.Offer_Percent);
     const discount = mc === null ? '' : round2_(mc * offer / 100);
     const finalMc = mc === null ? '' : round2_(mc - discount);
@@ -553,14 +589,13 @@ function actStaffRedeem_(p) {
       Full_Name: row.Full_Name, Mobile: row.Normalized_Mobile, Offer_Percent: offer, Channel: channel, Branch: branch.name,
       Invoice_No: cleanText_(p.invoiceNo, 60), Jewellery_Category: cleanText_(p.category, 60), Salesperson: cleanText_(p.salesperson, 60),
       Original_Making_Charges: mc === null ? '' : mc, Discount_Amount: discount, Final_Making_Charges: finalMc,
-      Invoice_Value: inv === null ? '' : inv, Redeemed_By: staff.id + ' (' + staff.name + ')'
+      Invoice_Value: inv === null ? '' : inv, Redeemed_By: by, Scan_ID: scanId
     };
     appendRow_(sheet_(SHEETS.REDEMPTIONS), red);
     updateParticipant_(row, { Coupon_Status: 'REDEEMED', Redeemed_At: now, Redeemed_By: red.Redeemed_By });
     audit_(staff.id, 'COUPON_REDEEMED', code, red.Redemption_ID + ' ' + channel + (mc === null ? '' : ' MC ' + mc + ' → ' + finalMc));
     return red;
   });
-  return { redemption: red, record: staffRecord_(participantByCoupon_(code)) };
 }
 
 /** Public: browser error report (production builds only). Rate-limited; message trimmed to 300 characters. */

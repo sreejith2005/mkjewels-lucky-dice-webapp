@@ -2,15 +2,14 @@ import './styles/app.css';
 import './styles/staff.css';
 import { api } from './api.js';
 import { PREVIEW } from './config.js';
-import { $, $$, esc, toast, prettyDate, time12 } from './lib/ui.js';
+import { $, esc, toast, prettyDate } from './lib/ui.js';
 import { installErrorReporting } from './lib/errors.js';
 
 installErrorReporting('staff');
 
 const KEY = 'mk_staff_session';
 let session = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { return null; } })();
-let scanner = null, scanning = false, lastScan = { text: '', at: 0 }, record = null;
-const inr = (n) => (n === '' || n == null || isNaN(n) ? '—' : '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+let scanner = null, scanning = false, starting = false, busy = false;
 
 if (PREVIEW) {
   const r = $('#preview-ribbon'); r.hidden = false;
@@ -35,7 +34,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     show();
   } catch (err) { $('#login-err').textContent = err.message; } finally { btn.disabled = false; }
 });
-$('#logout').addEventListener('click', () => { stopCam(); session = null; sessionStorage.removeItem(KEY); record = null; renderEmpty(); show(); });
+$('#logout').addEventListener('click', () => { stopCam(); session = null; sessionStorage.removeItem(KEY); renderEmpty(); show(); });
 
 async function call(action, payload) {
   try { return await api(action, { staffToken: session.token, ...payload }); } catch (err) {
@@ -45,144 +44,120 @@ async function call(action, payload) {
 }
 
 /* ---------------- camera ---------------- */
+// A scan redeems at once, so the camera stops after every scan and only restarts when staff ask for the next one.
+// Otherwise the same QR, still in view, would be read again and show "Already used" right after a success.
 async function startCam() {
-  const { default: QrScanner } = await import('qr-scanner');
-  if (!scanner) {
-    scanner = new QrScanner($('#video'), (res) => {
-      const text = res.data || res;
-      const now = Date.now();
-      if (text === lastScan.text && now - lastScan.at < 4000) return;
-      lastScan = { text, at: now };
-      if (navigator.vibrate) navigator.vibrate(30);
-      lookup(text, true);
-    }, { returnDetailedScanResult: true, preferredCamera: 'environment', maxScansPerSecond: 8, highlightScanRegion: false });
-  }
+  if (busy || scanning || starting) return;
+  starting = true;
   try {
-    await scanner.start(); scanning = true;
+    const { default: QrScanner } = await import('qr-scanner');
+    if (!scanner) {
+      scanner = new QrScanner($('#video'), (res) => {
+        if (!scanning || busy || !session) return;
+        stopCam();
+        if (navigator.vibrate) navigator.vibrate(30);
+        redeemScan(res.data || res);
+      }, { returnDetailedScanResult: true, preferredCamera: 'environment', maxScansPerSecond: 8, highlightScanRegion: false });
+    }
+    await scanner.start();
+    if (!session || busy) { scanner.stop(); return; }
+    scanning = true;
     $('#scanner').classList.add('live'); $('#cam-btn .lbl').textContent = 'Stop camera';
-  } catch (e) { toast('Camera unavailable. Allow camera access or search manually.', 'error'); }
+  } catch (e) { toast('Camera unavailable. Allow camera access or search manually.', 'error'); } finally { starting = false; }
 }
 function stopCam() { if (scanner) scanner.stop(); scanning = false; $('#scanner').classList.remove('live'); $('#cam-btn .lbl').textContent = 'Start camera'; }
-$('#cam-btn').addEventListener('click', () => (scanning ? stopCam() : startCam()));
+$('#cam-btn').addEventListener('click', () => {
+  if (scanning) stopCam();
+  else if (!busy) { renderEmpty(); startCam(); }
+});
 
+/* ---------------- redeem ---------------- */
+// One random ID per scan or tap, kept until the server gives a final answer. Retrying with the same ID is safe:
+// if the coupon was redeemed but the reply was lost, the server returns that same success.
+const attempts = new Map();
+function attemptId(key) {
+  if (!attempts.has(key)) attempts.set(key, 's' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
+  return attempts.get(key);
+}
+const FINAL = { REDEEMED: 'Already used', EXPIRED: 'Expired', BAD_TOKEN: 'Not recognised', NOT_FOUND: 'Not recognised' };
+const channelOf = (via) => (via === 'Online Claim QR' ? 'ONLINE' : 'STORE');
+const fromRecord = (r) => ({ name: r.name, mobileEnd: String(r.mobile).slice(-4), offer: r.offer, couponCode: r.couponCode, at: r.redeemedAt });
+
+async function scanCall(qr, scanId) {
+  try { return (await call('staffScan', { qr, scanId })).redeemed; } catch (err) {
+    if (err.message !== 'Unknown action.') throw err;
+    // Older backend without staffScan: look the QR up, then redeem it.
+    const { record: r, via } = await call('staffLookup', { query: qr });
+    if (!/QR$/.test(via)) throw Object.assign(new Error('This QR code is not valid.'), { code: 'BAD_TOKEN' });
+    return fromRecord((await call('staffRedeem', { couponCode: r.couponCode, channel: channelOf(via), scanId })).record);
+  }
+}
+const redeemScan = (qr) => redeem(qr, (id) => scanCall(qr, id));
+const redeemFound = (r, via) => redeem(r.couponCode, async (id) => fromRecord((await call('staffRedeem', { couponCode: r.couponCode, channel: channelOf(via), scanId: id })).record));
+
+async function redeem(key, send) {
+  if (busy) return;
+  stopCam(); setBusy(true); showLoading('Redeeming…');
+  try {
+    const c = await send(attemptId(key));
+    attempts.delete(key);
+    showResult('ok', 'Redeemed', `${offerHtml(c)}${who(c)}<p class="hint">Redeemed ${esc(c.at)}. This coupon can’t be used again.</p>`);
+    if (navigator.vibrate) navigator.vibrate([20, 60, 30]);
+  } catch (err) {
+    if (FINAL[err.code]) {
+      attempts.delete(key);
+      showResult('bad', FINAL[err.code], `<p class="hint">${esc(err.message)}</p>`);
+    } else {
+      showResult('bad', 'Not confirmed', `<p class="hint">${esc(err.message)}</p><p class="hint">Don’t give the discount yet. Tap Try again to check. The coupon can’t be redeemed twice.</p>`, () => redeem(key, send));
+    }
+  } finally { setBusy(false); }
+}
+
+function setBusy(on) { busy = on; $('#cam-btn').disabled = on; $('#search-form button').disabled = on; }
+const offerHtml = (c) => `<p class="res-offer gold-text">${esc(c.offer)}%</p><p class="res-off">off making charges</p>`;
+const who = (c) => `<p class="res-name">${esc(c.name)}</p><p class="hint">Mobile ending ${esc(c.mobileEnd)} · <span class="mono">${esc(c.couponCode)}</span></p>`;
+function reveal() { if (window.innerWidth < 960) $('#record').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+function showLoading(text) {
+  $('#record').innerHTML = `<div class="card empty-rec"><span class="spinner big"></span><p class="hint">${esc(text)}</p></div>`;
+  reveal();
+}
+function showResult(tone, title, body, retry) {
+  $('#record').innerHTML = `<div class="card empty-rec scan-result ${tone}" role="status"><svg class="icon big-ic"><use href="#i-${tone === 'ok' ? 'check' : 'x'}"/></svg>
+    <p class="display">${esc(title)}</p>${body}
+    ${retry ? '<button class="btn btn-gold btn-lg btn-block" id="btn-retry" type="button">Try again</button>' : ''}
+    <button class="btn ${retry ? 'btn-ghost' : 'btn-gold btn-lg'} btn-block" id="btn-next" type="button"><svg class="icon"><use href="#i-scan"/></svg>Scan next</button></div>`;
+  if (retry) $('#btn-retry').onclick = retry;
+  $('#btn-next').onclick = () => {
+    renderEmpty(); $('#q').value = '';
+    $('.scan-col').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    startCam();
+  };
+  reveal();
+}
+
+/* ---------------- search (when a QR can't be scanned) ---------------- */
+// A typed number can match the wrong customer, so a search never redeems by itself: staff tap Redeem once.
 $('#search-form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#q').value.trim(); if (q) lookup(q); });
 
-async function lookup(query, fromScan) {
-  $('#record').innerHTML = '<div class="card empty-rec"><span class="spinner big"></span><p class="hint">Looking up…</p></div>';
+async function lookup(query) {
+  if (busy) return;
+  stopCam(); setBusy(true); showLoading('Looking up…');
   try {
-    const res = await call('staffLookup', { query });
-    record = res.record; render(res.via);
-    if (fromScan && window.innerWidth < 960) $('#record').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const { record: r, via } = await call('staffLookup', { query });
+    const c = fromRecord(r);
+    if (r.couponStatus === 'ACTIVE') {
+      $('#record').innerHTML = `<div class="card empty-rec scan-result">${offerHtml(c)}${who(c)}
+        <button class="btn btn-gold btn-lg btn-block" id="btn-redeem" type="button">Redeem coupon</button><p class="hint">This can’t be undone.</p></div>`;
+      $('#btn-redeem').onclick = () => redeemFound(r, via);
+      reveal();
+    } else if (r.couponStatus === 'REDEEMED') showResult('bad', 'Already used', `${who(c)}<p class="hint">Redeemed ${esc(r.redeemedAt)} by ${esc(r.redeemedBy)}.</p>`);
+    else if (r.couponStatus === 'EXPIRED') showResult('bad', 'Expired', `${who(c)}<p class="hint">Expired on ${esc(prettyDate(r.expiresOn))}.</p>`);
+    else showResult('bad', 'No coupon yet', `<p class="res-name">${esc(r.name)}</p><p class="hint">This customer hasn’t rolled the dice yet.</p>`);
   } catch (err) {
-    $('#record').innerHTML = `<div class="card empty-rec bad"><svg class="icon big-ic"><use href="#i-x"/></svg><p class="display">Not recognised</p><p class="hint">${esc(err.message)}</p></div>`;
-  }
+    showResult('bad', FINAL[err.code] || 'Search failed', `<p class="hint">${esc(err.message)}</p>`);
+  } finally { setBusy(false); }
 }
 
-function renderEmpty() { $('#record').innerHTML = '<div class="card empty-rec"><p class="display gold-text">Ready to welcome</p><p class="hint">Scan a Store Visit or Online Claim QR, or search by coupon code or mobile number.</p></div>'; }
-
-const statusMeta = {
-  ACTIVE: ['ok', 'Valid — ready to redeem'],
-  REDEEMED: ['bad', 'Already redeemed — cannot be claimed again'],
-  EXPIRED: ['bad', 'Expired — cannot be redeemed'],
-  NONE: ['warn', 'Registered — has not rolled the dice yet']
-};
-
-function render(via) {
-  const r = record;
-  const [tone, label] = statusMeta[r.couponStatus] || statusMeta.NONE;
-  const visited = ['VISITED'].includes(r.visitStatus) || r.appointments.some((a) => a.status === 'VISITED' || a.status === 'WALK_IN');
-  const active = r.appointments.find((a) => a.status === 'CONFIRMED');
-  const branchOpts = (session.branches || []).map((b) => `<option value="${b.id}" ${active && active.branchId === b.id ? 'selected' : ''}>${esc(b.name)} · ${esc(b.city)}</option>`).join('');
-  const needsBranch = session.staff.branch === 'ALL';
-  $('#record').innerHTML = `
-    <div class="status-banner ${tone}"><svg class="icon"><use href="#i-${tone === 'ok' ? 'check' : 'x'}"/></svg><div><b>${label}</b>${r.couponStatus === 'REDEEMED' ? `<span>Redeemed ${esc(r.redeemedAt)} by ${esc(r.redeemedBy)}${r.redemption ? ` · ${esc(r.redemption.channel)}${r.redemption.invoiceNo ? ' · Invoice ' + esc(r.redemption.invoiceNo) : ''}` : ''}</span>` : `<span>Found via ${esc(via || 'search')}</span>`}</div></div>
-    <div class="card rec-card">
-      <div class="rec-head">
-        <div><p class="eyebrow dim">${esc(r.customerId)}</p><h2 class="display">${esc(r.name)}</h2>
-          <p class="rec-sub"><a href="tel:${esc(r.mobile)}">${esc(r.mobile)}</a> · ${esc(r.city)} ${esc(r.pincode)}</p></div>
-        ${r.played ? `<div class="rec-offer"><span class="gold-text">${r.offer}%</span><small>off making<br/>charges</small></div>` : ''}
-      </div>
-      ${r.played ? `<div class="kv">
-        <div><span>Coupon</span><b class="mono">${esc(r.couponCode)}</b></div>
-        <div><span>Dice</span><b>${r.dice[0]} + ${r.dice[1]} = ${r.total}${r.jackpot ? ' · JACKPOT' : ''}</b></div>
-        <div><span>Valid until</span><b>${esc(prettyDate(r.expiresOn))}</b></div>
-        <div><span>Store visit</span><b>${visited ? 'Visited' : active ? 'Booked' : '—'}</b></div>
-        ${r.birthday ? `<div><span>Birthday</span><b>${esc(prettyDate(r.birthday))}</b></div>` : ''}
-        ${r.anniversary ? `<div><span>Anniversary</span><b>${esc(prettyDate(r.anniversary))}</b></div>` : ''}
-      </div>` : ''}
-      ${r.appointments.length ? `<p class="eyebrow">Appointments</p><ul class="timeline">${r.appointments.map((a) => `<li><b>${esc(a.branch)}</b> · ${esc(prettyDate(a.date, true))} ${a.time ? esc(time12(a.time)) : ''}<span class="pill ${a.status.toLowerCase()}">${esc(a.status.replace('_', '-'))}</span>${a.reschedules ? `<small>Rescheduled ${a.reschedules}×</small>` : ''}${a.checkedInBy ? `<small>Checked in ${esc(a.visitedAt)} by ${esc(a.checkedInBy)}</small>` : ''}<small class="mono">${esc(a.id)}</small></li>`).join('')}</ul>` : ''}
-      ${r.onlineClaim ? `<p class="eyebrow">Online enquiry</p><ul class="timeline"><li><b>${esc(r.onlineClaim.method)}</b> · ${esc(prettyDate(r.onlineClaim.date, true))} · ${esc(r.onlineClaim.time)}<small>${esc(r.onlineClaim.interests)}</small>${r.onlineClaim.notes ? `<small>“${esc(r.onlineClaim.notes)}”</small>` : ''}<small class="mono">${esc(r.onlineClaim.id)}</small></li></ul>` : ''}
-    </div>
-
-    ${r.played && !visited && r.couponStatus !== 'EXPIRED' ? `
-    <div class="card act-card">
-      <p class="eyebrow">Customer arrival</p>
-      ${needsBranch ? `<div class="field"><label for="v-branch">Branch</label><select class="select" id="v-branch">${branchOpts}</select></div>` : ''}
-      <button class="btn btn-ghost btn-block" id="btn-visit" type="button"><svg class="icon"><use href="#i-check"/></svg>${active ? 'Mark customer as visited' : 'Register walk-in visit'}</button>
-    </div>` : ''}
-
-    ${r.couponStatus === 'ACTIVE' ? `
-    <form class="card act-card" id="redeem-form" novalidate>
-      <p class="eyebrow">Redeem coupon · ${r.offer}% off making charges</p>
-      <div class="seg" id="r-channel"><button type="button" class="on" data-ch="STORE">In store</button><button type="button" data-ch="ONLINE">Online sale</button></div>
-      ${needsBranch ? `<div class="field" id="r-branch-f"><label for="r-branch">Branch</label><select class="select" id="r-branch">${branchOpts}</select></div>` : ''}
-      <div class="row2">
-        <div class="field"><label for="r-inv">Invoice no.</label><input class="input" id="r-inv" maxlength="60" placeholder="INV-…" /></div>
-        <div class="field"><label for="r-sp">Salesperson</label><input class="input" id="r-sp" maxlength="60" placeholder="Name" /></div>
-      </div>
-      <div class="field"><label for="r-cat">Jewellery category</label><select class="select" id="r-cat"><option value="">Select</option>${['Gold Jewellery', 'Diamond Jewellery', 'Bridal Jewellery', 'Necklace', 'Earrings', 'Bangles', 'Bracelet', 'Rings', 'Pendant', 'Mangalsutra', 'Chain', 'Other'].map((c) => `<option>${c}</option>`).join('')}</select></div>
-      <div class="row2">
-        <div class="field"><label for="r-mc">Original making charges (₹)</label><input class="input" id="r-mc" inputmode="decimal" placeholder="0" /></div>
-        <div class="field"><label for="r-iv">Invoice value (₹)</label><input class="input" id="r-iv" inputmode="decimal" placeholder="0" /></div>
-      </div>
-      <div class="calc" id="calc"></div>
-      <p class="err form-err" id="redeem-err"></p>
-      <button class="btn btn-gold btn-lg btn-block" type="submit"><span class="lbl">Redeem coupon</span></button>
-    </form>` : ''}`;
-
-  const vb = $('#btn-visit');
-  if (vb) vb.onclick = async () => {
-    vb.disabled = true;
-    try { const res = await call('staffVisit', { couponCode: r.couponCode, branchId: $('#v-branch') ? $('#v-branch').value : '' }); record = res.record; toast('Customer marked as visited'); render(via); }
-    catch (err) { toast(err.message, 'error'); vb.disabled = false; }
-  };
-  const form = $('#redeem-form');
-  if (form) {
-    let channel = 'STORE';
-    $('#r-channel').onclick = (e) => { const b = e.target.closest('[data-ch]'); if (!b) return; channel = b.dataset.ch; $$('#r-channel button').forEach((x) => x.classList.toggle('on', x === b)); const bf = $('#r-branch-f'); if (bf) bf.hidden = channel === 'ONLINE'; };
-    const calc = () => {
-      const mc = parseFloat($('#r-mc').value.replace(/,/g, ''));
-      $('#calc').innerHTML = mc > 0 ? `<div><span>Making charges</span><b>${inr(mc)}</b></div><div><span>Discount ${r.offer}%</span><b>− ${inr(Math.round(mc * r.offer) / 100)}</b></div><div class="tot"><span>Final making charges</span><b>${inr(Math.round((mc - mc * r.offer / 100) * 100) / 100)}</b></div>` : '<p class="hint">Enter making charges to calculate the discount. The discount applies to making charges only.</p>';
-    };
-    $('#r-mc').addEventListener('input', calc); calc();
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const mc = $('#r-mc').value.replace(/,/g, '').trim(), iv = $('#r-iv').value.replace(/,/g, '').trim();
-      if ((mc && !(parseFloat(mc) > 0)) || (iv && !(parseFloat(iv) > 0))) { $('#redeem-err').textContent = 'Please enter valid amounts.'; return; }
-      const ok = await confirm(`Redeem ${r.couponCode}?`, `${r.name} · ${r.offer}% off making charges${mc ? ` · discount ${inr(Math.round(parseFloat(mc) * r.offer) / 100)}` : ''}. This cannot be undone.`);
-      if (!ok) return;
-      const btn = $('button[type=submit]', form); btn.disabled = true;
-      try {
-        const res = await call('staffRedeem', { couponCode: r.couponCode, channel, branchId: $('#r-branch') ? $('#r-branch').value : '', invoiceNo: $('#r-inv').value, salesperson: $('#r-sp').value, category: $('#r-cat').value, makingCharges: mc, invoiceValue: iv });
-        record = res.record; render(via); toast('Coupon redeemed successfully');
-        if (navigator.vibrate) navigator.vibrate([20, 60, 30]);
-      } catch (err) { $('#redeem-err').textContent = err.message; btn.disabled = false; if (err.code === 'REDEEMED') lookup(r.couponCode); }
-    };
-  }
-}
-
-/* ---------------- confirm sheet ---------------- */
-const sheet = $('#sheet');
-function confirm(title, body) {
-  return new Promise((resolve) => {
-    $('#sheet-title').textContent = title;
-    $('#sheet-body').innerHTML = `<p>${esc(body)}</p><div class="done-actions" style="margin-top:20px"><button class="btn btn-ghost" data-no type="button">Cancel</button><button class="btn btn-gold" data-yes type="button">Confirm</button></div>`;
-    sheet.showModal();
-    const done = (v) => { sheet.close(); resolve(v); };
-    $('[data-no]', sheet).onclick = () => done(false);
-    $('[data-yes]', sheet).onclick = () => done(true);
-    $('[data-close]', sheet).onclick = () => done(false);
-  });
-}
+function renderEmpty() { $('#record').innerHTML = '<div class="card empty-rec"><p class="display gold-text">Ready to scan</p><p class="hint">Scan the customer’s QR code to redeem their coupon.</p></div>'; }
 
 show();

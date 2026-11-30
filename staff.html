@@ -46,18 +46,17 @@
           <div class="scanner" id="scanner"><video id="video" playsinline muted></video><div class="scan-frame"><i></i><i></i><i></i><i></i><span class="scan-line"></span></div>
             <div class="scan-idle" id="scan-idle"><svg class="icon"><use href="#i-scan"/></svg><p>Camera is off</p></div></div>
           <button class="btn btn-gold btn-block" id="cam-btn" type="button"><svg class="icon"><use href="#i-scan"/></svg><span class="lbl">Start camera</span></button>
-          <p class="hint center">Scanning only looks up the customer. Nothing is marked until you confirm.</p>
+          <p class="hint center">Scanning redeems the coupon straight away. This can’t be undone.</p>
         </div>
         <form class="card search-card" id="search-form">
-          <p class="eyebrow">Or search</p>
+          <p class="eyebrow">Can’t scan? Search</p>
           <div class="search-row"><input class="input" id="q" placeholder="Coupon code, mobile, APT- or MKC- ID" autocomplete="off" /><button class="btn btn-ghost" type="submit" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button></div>
         </form>
       </div>
-      <div class="rec-col" id="record"><div class="card empty-rec"><p class="display gold-text">Ready to welcome</p><p class="hint">Scan a Store Visit or Online Claim QR, or search by coupon code or mobile number.</p></div></div>
+      <div class="rec-col" id="record"><div class="card empty-rec"><p class="display gold-text">Ready to scan</p><p class="hint">Scan the customer’s QR code to redeem their coupon.</p></div></div>
     </section>
   </main>
 
-  <dialog id="sheet" class="sheet"><div class="sheet-inner"><button class="icon-btn sheet-close" type="button" data-close aria-label="Close">✕</button><h2 class="display" id="sheet-title"></h2><div class="sheet-body" id="sheet-body"></div></div></dialog>
   <script type="module" src="/src/staff.js"></script>
 </body>
 </html>

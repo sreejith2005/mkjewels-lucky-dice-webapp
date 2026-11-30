@@ -7,14 +7,14 @@ This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond j
 - A customer opens the site (or a friend's invite link `?ref=CODE`) and **plays straight away, with no form**: they roll two realistic 3D gold dice and win 20–50% off **making charges**.
 - To avail the discount they fill in the form. **Only then does the server create the coupon and QR codes.** Each mobile number gets one coupon.
 - They claim the reward with one of two QR codes: **Online Claim** (enquiry) or **Store Visit** (appointment).
-- Staff scan the QR, mark the visit and redeem the coupon **once**.
+- Staff scan the QR in the staff portal, which redeems the coupon **straight away, once**. No branch, form or visit check-in (by request).
 - All data lives in a Google Sheet.
 
 ## Commands
 ```bash
 npm install
 npm run dev            # http://localhost:5173 — PREVIEW MODE (no backend needed, see below)
-npm test               # backend business rules (247 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
+npm test               # backend business rules (268 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
 npm run build          # production build → dist/ (needs VITE_API_URL in .env; fails on Vercel production without it)
 npm run preview        # serve dist/
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, Permissions-Policy, caching) applied locally
@@ -43,7 +43,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 | `dev/preview-headers.config.js` | `npm run preview:vercel`: `vite preview` plus the `vercel.json` headers. |
 | `tests/scale.test.mjs` | Builds 20,000 participants (plus claims and bookings) and checks register, roll, restore, resolve, referrer and staff lookup/visit/redeem; prints per-action timings. |
 | `index.html` + `src/main.js` | Customer SPA. Views are `<section data-view>`: welcome → register → play (states `ready` / `rolling` / `won`) → online / store / message. The router reads `?c=online\|store&t=TOKEN`. |
-| `staff.html` + `src/staff.js` | Staff portal (URL `/staff`; Vercel `cleanUrls` serves `staff.html` there, never linked from the customer app): login, camera scan, search, mark visited, redeem. |
+| `staff.html` + `src/staff.js` | Staff portal (URL `/staff`; Vercel `cleanUrls` serves `staff.html` there, never linked from the customer app): login, camera scan (redeems at once), search (one Redeem tap). |
 | `src/dice/physics.js` | cannon-es throw planner (pure, Node-testable), tuned to the approved motion study `MK Jewels – Lucky Double Dice.html` (solid rails, ceiling, G=32). Frames are a flat `Float32Array` (`STRIDE` 14 per frame at `HZ` 120). |
 | `src/dice/physics.worker.js` | Runs `planThrow` in a Web Worker so planning never blocks the UI (stage falls back to the main thread). |
 | `src/dice/stage.js` | Three.js dice stage: `new DiceStage(host, {mode:'game'})` (a `showcase` mode still exists but the home screen now shows the campaign film instead). States `idle`/`awaiting`/`rolling`/`settled`. Custom `studioEnvironment()` (neutral softboxes) + `NeutralToneMapping` so gold reads as gold, plum velvet tray (Jiyo Saj Ke colour) with gold-foil MK logo, "Jiyo Saj Ke" script and inlay, gold rails, clear-coated dice whose "1" is a large engraved pip with the MK monogram (`applyBrand()` once the logo + Great Vibes font load). Dice rest on the felt when idle and are lifted only while held, shaken or gathered. Emits `pick` when a settled tray is touched (fun rolls). Always antialiased. Created on entering play, `dispose()`d on leaving. Degrades once (1× DPR, no shadows/dust) on slow devices. |
@@ -56,7 +56,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 
 ### API actions (`Code.gs` → `ACTIONS`)
 - **Public:** `config`, `guestRoll` (`{player}` → dice and discount only), `claimReward` (`{player, ...details}` → session + full reward), `register` (form-first flow, kept for older pages), `restore`, `roll`, `resolve`, `submitOnline`, `availability`, `bookStore`, `cancelStore`, `referrer`, `logClientError` (writes `CLIENT_ERROR` to `Audit_Log`; rate-limited to 5 per session/page id per 10 min and 300 in total per 10 min; message trimmed to 300 characters).
-- **Staff** (need `staffToken`): `staffLogin`, `staffLookup`, `staffVisit`, `staffRedeem`.
+- **Staff** (need `staffToken`): `staffLogin`, `staffScan` (`{qr, scanId}` → redeems; accepts only a QR token; returns only name, last 4 mobile digits, offer, code and time), `staffLookup` (read-only), `staffRedeem` (after a search). `staffVisit` and the invoice fields of `staffRedeem` still work, but the portal no longer uses them.
 - **Response shape:** `{ok:true, ...}` or `{ok:false, error, code}`. User-facing errors come from `fail_(message, CODE)`; the frontend shows `message` and branches on `code` (`NO_SESSION`, `BAD_TOKEN`, `WRONG_QR`, `SLOT_FULL`, `REDEEMED`, `EXPIRED`, `STAFF_AUTH`, `RATE_LIMIT`, …).
 
 ## Non-negotiable invariants (tests enforce most — do not weaken them)
@@ -69,7 +69,12 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 4. **One coupon per normalised mobile (cc+number) per campaign.** `claimReward` and `register` with a number that has already rolled fails with `ALREADY_PLAYED` (and never reveals that coupon). A registered-but-not-rolled number may register again. A repeat `roll` on the same session returns the existing result.
 11. **Referrals:** every player has a derived `Referral_Code` (`referralCode_()`); `claimReward` (or `register`) with `ref` links the new player (`Referred_By_*` columns) unless it is their own number or an unknown code. The Dashboard lists top referrers.
 5. **One redemption per coupon**, across ONLINE and STORE. All writes run inside `withLock_()`.
-6. **Scanning never mutates state.** Only `staffVisit` / `staffRedeem` by an authenticated staff member do.
+6. **Only signed-in staff can redeem.** `staffScan` redeems at once; opening a QR link (`resolve`) and `staffLookup` never change a coupon. In the portal:
+   - The camera must stop after every scan and restart only when staff ask. Otherwise the same QR is read again and shows "Already used" right after a success.
+   - Every redemption sends a random `scanId`, reused on retries until the server gives a final answer. `redeemCoupon_` returns the original redemption only for the same coupon, `Scan_ID` and staff login.
+   - If the server doesn't confirm, show "Not confirmed" with Try again.
+   - A typed search never redeems by itself. It can match the wrong customer, so staff tap Redeem once.
+   - If the backend has no `staffScan` yet, the portal uses `staffLookup` then `staffRedeem`.
 7. **QR tokens** = `HMAC(secret, 'qr|KIND|coupon')[:32]`, deterministic and never stored. Only the SHA-256 is stored (`*_Token_Hash`). QR codes contain no personal data. The Store QR must keep working after a reschedule (same appointment row; `Reschedule_Count++`).
 8. **The dice must visibly land on the server result.** `stage.throwTo(values)` plans a validated physics trajectory, then sets each die's `inner.quaternion` (a cube symmetry) so the physically-up face shows the target. Never snap or rotate dice after landing. Run `tests/dice_faces.py` after touching `physics.js` or `stage.js`. Face layout: `FACE_VALUES = [3,4,1,6,2,5]` for +x, −x, +y, −y, +z, −z (opposites sum to 7).
 9. **No secrets in frontend code.** The HMAC secret lives in Script Properties (`SECRET`, auto-created).

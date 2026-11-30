@@ -174,11 +174,50 @@ ok(call('submitOnline', { token: R.onlineToken, interests: ['Rings'], method: 'W
 ok(call('bookStore', { token: R.storeToken, branchId: 'BANDRA', date: tomorrow, time: '11:00' }).code === 'REDEEMED', 'redeemed coupon cannot book again');
 ok(sheet('Redemptions').length === 2, 'single redemption row');
 
+section('Staff scan redeems at once');
+const sc = others[3], sid = (c) => 's' + c.repeat(31);
+const pRow = (code) => sheet('Participants').find((r) => r[H.indexOf('Coupon_Code')] === code);
+const qr = 'https://example.com/?c=store&t=' + sc.storeToken;
+ok(call('staffScan', { qr, scanId: sid('a') }).code === 'STAFF_AUTH' && call('staffScan', { staffToken: tampered, qr, scanId: sid('a') }).code === 'STAFF_AUTH', 'nobody can redeem by scan without a staff sign-in');
+call('resolve', { token: sc.storeToken });
+ok(col(pRow(sc.couponCode), 'Coupon_Status') === 'ACTIVE', 'a customer opening the QR link never redeems it');
+for (const q of [sc.couponCode, '9123456713', '', 'https://google.com', 'https://example.com/?t=' + 'x'.repeat(32)]) ok(call('staffScan', { staffToken: lg.token, qr: q, scanId: sid('a') }).code === 'BAD_TOKEN', 'scan accepts only a real QR token: ' + q);
+const redRows = sheet('Redemptions').length;
+const visitsBefore = JSON.stringify(sheet('Store_Visits'));
+const s1 = call('staffScan', { staffToken: lg.token, qr, scanId: sid('a') });
+ok(s1.ok && s1.redeemed.couponCode === sc.couponCode && s1.redeemed.offer === sc.offer, 'one scan redeems: no branch, no form');
+ok(Object.keys(s1.redeemed).sort().join() === 'at,couponCode,mobileEnd,name,offer' && s1.redeemed.mobileEnd.length === 4, 'scan returns only the confirmation details');
+ok(col(pRow(sc.couponCode), 'Coupon_Status') === 'REDEEMED' && col(pRow(sc.couponCode), 'Redeemed_At') && /^ADMIN01/.test(col(pRow(sc.couponCode), 'Redeemed_By')), 'sheet shows REDEEMED, when and by whom');
+const RH = sheet('Redemptions')[0], rr = sheet('Redemptions')[redRows];
+ok(sheet('Redemptions').length === redRows + 1 && rr[RH.indexOf('Channel')] === 'STORE' && rr[RH.indexOf('Branch')] === '' && rr[RH.indexOf('Scan_ID')] === sid('a'), 'one Redemptions row, branch left blank');
+ok(JSON.stringify(sheet('Store_Visits')) === visitsBefore, 'scan does not touch Store_Visits');
+const s2 = call('staffScan', { staffToken: lg.token, qr, scanId: sid('a') });
+ok(s2.ok && s2.redeemed.at === s1.redeemed.at && sheet('Redemptions').length === redRows + 1, 'retry of the same scan returns the same success, with no second row');
+ok(call('staffScan', { staffToken: lg.token, qr, scanId: sid('b') }).code === 'REDEEMED', 'a new scan of a used coupon is refused');
+ok(call('staffScan', { staffToken: lg.token, qr: sc.onlineToken, scanId: sid('c') }).code === 'REDEEMED', 'its other QR is refused too');
+ok(call('staffScan', { staffToken: lg.token, qr }).code === 'REDEEMED', 'no scan ID never matches an earlier redemption');
+ok(call('staffScan', { staffToken: lg.token, qr: scanUrl, scanId: sid('a') }).code === 'REDEEMED', 'a scan ID only works for its own coupon');
+pRow(sc.couponCode)[H.indexOf('Coupon_Status')] = 'ACTIVE';   // first attempt stopped between the two writes
+ok(call('staffScan', { staffToken: lg.token, qr, scanId: sid('a') }).ok && col(pRow(sc.couponCode), 'Coupon_Status') === 'REDEEMED' && sheet('Redemptions').length === redRows + 1, 'retry finishes a half-saved redemption without a duplicate');
+const on = call('staffScan', { staffToken: lg.token, qr: others[4].onlineToken, scanId: sid('d') });
+ok(on.ok && sheet('Redemptions')[redRows + 1][RH.indexOf('Channel')] === 'ONLINE', 'Online Claim QR is recorded as ONLINE');
+
+section('Scan_ID column on a live sheet');
+const oldRt = createGasRuntime(src); oldRt.setup();
+const oldCall = (a, p) => oldRt.handleRequest_(a, p);
+const oR = oldCall('roll', { session: oldCall('register', base).session }).result;
+const oT = oldCall('staffLogin', { staffId: 'ADMIN01', pin: oldRt.state.sheets.Staff[1][2] }).token;
+oldRt.state.sheets.Redemptions = [oldRt.state.sheets.Redemptions[0].filter((h) => h !== 'Scan_ID')];
+// New runtime on the same data = a fresh Apps Script execution
+const liveRt = createGasRuntime(src, { load: () => JSON.parse(JSON.stringify(oldRt.state)), save: () => {} });
+ok(liveRt.handleRequest_('staffScan', { staffToken: oT, qr: oR.storeToken, scanId: sid('e') }).ok && liveRt.state.sheets.Redemptions[0].at(-1) === 'Scan_ID' && liveRt.state.sheets.Redemptions[1].at(-1) === sid('e'), 'the column is added at the end automatically');
+
 section('Expiry');
 const ex = others[2];
 const rowIdx = sheet('Participants').findIndex(r => r[H.indexOf('Coupon_Code')] === ex.couponCode);
 sheet('Participants')[rowIdx][H.indexOf('Coupon_Expiry_Date')] = '2020-01-01';
 ok(call('staffRedeem', { staffToken: lg.token, couponCode: ex.couponCode }).code === 'EXPIRED', 'expired coupon cannot be redeemed');
+ok(call('staffScan', { staffToken: lg.token, qr: ex.storeToken, scanId: sid('f') }).code === 'EXPIRED', 'expired coupon cannot be redeemed by scan');
 ok(call('resolve', { token: ex.onlineToken }).reward.status === 'EXPIRED', 'expired status shown');
 
 section('Play first, form later');
