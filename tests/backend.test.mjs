@@ -231,6 +231,25 @@ rt.CONFIG.CAMPAIGN_ACTIVE = false;
 ok(call('guestRoll', { player: key('c') }).code === 'CLOSED' && call('claimReward', { ...form, player: key('b') }).code === 'CLOSED', 'no rolls or claims when the campaign is off');
 rt.CONFIG.CAMPAIGN_ACTIVE = true;
 
+section('Form-first switch (Script Property FORM_FIRST = YES)');
+const health = () => JSON.parse(rt.doGet().getContent());
+ok(health().mode === 'play-first', 'default mode is play-first');
+const before1 = call('guestRoll', { player: key('d') });
+rt.state.props.FORM_FIRST = ' yes ';
+ok(call('config', {}).config.playFirst === false && health().mode === 'form-first', 'YES (any case, spaces ignored) turns on form-first at once');
+const rollsNow = GR().length;
+const refused1 = call('guestRoll', { player: key('e') });
+ok(refused1.code === 'FORM_FIRST' && !refused1.roll && GR().length === rollsNow, 'the server refuses new rolls without the form, even if the site is bypassed');
+ok(call('claimReward', { ...form, phone: '9811100005', player: key('e') }).code === 'NO_ROLL', 'nothing to claim after a refused roll');
+ok(call('guestRoll', { player: key('d') }).roll.offer === before1.roll.offer, 'an earlier unclaimed roll is still there');
+const late = call('claimReward', { ...form, phone: '9811100006', player: key('d') });
+ok(late.ok && late.result.offer === before1.roll.offer, 'and can still be claimed at the discount shown');
+const ffReg = call('register', { ...form, phone: '9811100007' });
+const ffRoll = call('roll', { session: ffReg.session });
+ok(ffReg.ok && ffRoll.ok && /^MKLD-/.test(ffRoll.result.couponCode), 'form, then roll works');
+delete rt.state.props.FORM_FIRST;
+ok(call('config', {}).config.playFirst === true && call('guestRoll', { player: key('e') }).ok, 'removing the property turns play-first back on');
+
 section('Staff sign-in limit');
 Object.keys(rt.state.cache).filter(k => k.startsWith('login:')).forEach(k => delete rt.state.cache[k]);
 const tries = [];

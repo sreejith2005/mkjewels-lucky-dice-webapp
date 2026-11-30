@@ -14,7 +14,7 @@ This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond j
 ```bash
 npm install
 npm run dev            # http://localhost:5173 — PREVIEW MODE (no backend needed, see below)
-npm test               # backend business rules (239 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
+npm test               # backend business rules (247 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
 npm run build          # production build → dist/ (needs VITE_API_URL in .env; fails on Vercel production without it)
 npm run preview        # serve dist/
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, Permissions-Policy, caching) applied locally
@@ -32,7 +32,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 ## Architecture
 | Path | Role |
 |---|---|
-| `backend/Code.gs` | **The only backend.** Google Apps Script bound to the Sheet. It holds `VERSION`, `CONFIG` (campaign, offer table, branches, slots), all API actions, sheet schema (`SHEETS`), `setup()`, `resetForLaunch()` and the Dashboard. `doGet` is the health check (`{ok, service, version, campaignActive, time}`). |
+| `backend/Code.gs` | **The only backend.** Google Apps Script bound to the Sheet. It holds `VERSION`, `CONFIG` (campaign, offer table, branches, slots), all API actions, sheet schema (`SHEETS`), `setup()`, `resetForLaunch()` and the Dashboard. `doGet` is the health check (`{ok, service, version, mode, campaignActive, time}`). |
 | `src/gas-shim.js` | Apps Script emulator. It runs `Code.gs` **unchanged** in Node (tests) and in the browser (preview mode). |
 | `src/preview-backend.js` | Preview mode: runs `Code.gs` on localStorage (`mk_preview_db_v2`). Dead-code-eliminated when `VITE_API_URL` is set. |
 | `src/api.js` | `api(action, payload)`. POST with `text/plain` (avoids CORS preflight) to the Apps Script `/exec` URL, falling back to preview. It throws `ApiError{message, code}`. |
@@ -119,7 +119,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
   - Must work in the WhatsApp/Instagram in-app browsers (no popups on load, no reliance on `localStorage` succeeding — wrap it in try/catch like `store` in `main.js`).
 - **Audio:** only after a user gesture (`unlockAudio` on the first pointerdown). Keep sounds synthesised in `audio.js`; don't add audio files.
 - **Unclaimed roll:** kept in `S.pending` (`mk_ldd_roll`), never in `S.result`. `S.guest` is true while the play view shows a guest game; use `reward()` there, not `S.result`. The won screen shows only the % and "Avail this discount" (`#claim-box`), which opens the form. Fun rolls are hidden until it's claimed. Home then shows "Claim my X% off". A device with a reward shows "View my reward" and "Play with another number".
-- **Older backend:** if `config` has no `playFirst` (or `guestRoll` is unknown), the site uses the form-first flow, so it still works until Apps Script is updated.
+- **Two modes:** play-first (default) and form-first. Script Property `FORM_FIRST` = `YES` turns on form-first at once, with no deployment; remove it to go back (`playFirst_()`). In form-first mode, `config.playFirst` is false and `guestRoll` refuses **new** rolls with `FORM_FIRST`, but earlier unclaimed rolls can still be claimed. The health check shows `mode`. **Keep both flows working.** A saved session that never rolled is continued with `roll` only in form-first mode; in play-first mode it starts a normal guest game, so the form always follows the roll. The site also uses form-first if the backend is older (no `playFirst`, or unknown `guestRoll`). Git tag `form-first-2026.11.30` (`262c57b`) keeps the last version from before play-first.
 - **Coupon reveal:** after the form, only the % and a "Download my coupon" button show. Tapping it downloads `couponPng(r, storeQrUrl)` (code + Store QR) and only then reveals the coupon card, the claim options and sharing. Revealed state is remembered per coupon (`mk_ldd_revealed_<code>`); returning players see it open.
 - **Throw feel:** dice rest on the felt; when held they lift to ~1.2 units and are thrown down (landing in ~0.15 s). All feel parameters live in `TUNE` in `physics.js` (G −28). The planner re-plans throws with less than `minRoll` (1.6 s) of tumbling on the felt or more than `maxBounce` (0.2 s) of hopping, and rejects anything over 3.4 s. Playback runs at 0.92× and the last 0.6 s at 0.72×. Result: ~2 s of rolling on the tray.
 - **Sounds:** impacts are short modal "knocks" (`knock()` in `audio.js`): dry resin clacks die-to-die, muffled toks on velvet, firmer knocks off rails. Soft felt contacts (≥0.45) are recorded so the tumble patters. No bell-like ringing on impacts.

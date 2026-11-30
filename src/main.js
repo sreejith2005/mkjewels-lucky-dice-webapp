@@ -34,7 +34,7 @@ const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: 
   player: store.get(PLAYER_KEY), // secret random key of this device's unclaimed roll
   pending: null,                 // rolled but not claimed: { dice, total, offer, jackpot } only. The coupon does not exist yet
   guest: false,                  // the play view is showing a guest game (not S.result)
-  playFirst: undefined           // false = older backend without guestRoll: ask for details first
+  playFirst: undefined           // false = form-first mode (FORM_FIRST switch) or an older backend: ask for details first
 };
 try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && OFFERS[p.total] === p.offer && p.dice[0] + p.dice[1] === p.total) S.pending = p; } catch (e) { /* none saved */ }
 /** The claimed reward on screen, if any. */
@@ -509,7 +509,7 @@ function failRoll(err) {
   S.rolling = false;
   if (S.game) { S.game.cancelAwait(); S.game.setLocked(false); }
   playView.dataset.state = 'ready'; $('#btn-roll').disabled = false; setHint(readyHint());
-  if (S.guest && err.message === 'Unknown action.') { S.playFirst = false; clearRoll(); openForm(); return; }   // older backend
+  if (S.guest && (err.code === 'FORM_FIRST' || err.message === 'Unknown action.')) { S.playFirst = false; clearRoll(); openForm(); return; }   // form-first mode, or an older backend
   toast(err.message, 'error');
   if (err.code === 'ROLL_USED' || err.code === 'BAD_PLAYER') { clearRoll(); goHome(); }
   if (err.code === 'NO_SESSION') { store.del(SESSION_KEY); S.session = null; setTimeout(goHome, 1200); }
@@ -889,7 +889,11 @@ async function openMyReward(btn) {
   const ok = await restoreSession();
   btn.disabled = false;
   if (current !== 'welcome') return;
-  if (ok) enterPlay({ returning: !!S.result });
+  if (ok && S.result) enterPlay({ returning: true });
+  // Registered earlier but never rolled: only form-first mode continues that registration. In play-first mode
+  // it is a normal new game, so the form always comes after the roll (claimReward reuses the same customer row).
+  else if (ok && S.playFirst === false) enterPlay();
+  else if (ok) newGame();
   else if (S.session) toast('We could not load your reward. Please try again.', 'error');
   else newGame();
 }
@@ -903,7 +907,7 @@ function goHome() {
 $('#btn-play').addEventListener('click', () => {
   sfx.tap(); haptic(8);
   if (S.pending) enterPlay({ guest: true });
-  else if (S.session) openMyReward($('#btn-play'));   // a reward, or an older registration that has not rolled yet
+  else if (S.session) openMyReward($('#btn-play'));   // a reward, or an earlier registration that never rolled
   else newGame();
 });
 $('#btn-my-reward').addEventListener('click', () => {
@@ -911,7 +915,7 @@ $('#btn-my-reward').addEventListener('click', () => {
   if (S.pending) openMyReward($('#btn-my-reward')); else newGame();
 });
 $$('[data-home]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); goHome(); }));
-$$('[data-back]').forEach((b) => b.addEventListener('click', () => { history.pushState({}, '', location.pathname); if (S.session) { restoreSession().then((ok) => (ok ? enterPlay({ returning: true }) : goHome())); } else goHome(); }));
+$$('[data-back]').forEach((b) => b.addEventListener('click', () => { history.pushState({}, '', location.pathname); if (S.session) { restoreSession().then((ok) => (ok && S.result ? enterPlay({ returning: true }) : goHome())); } else goHome(); }));
 addEventListener('popstate', () => route());
 
 async function restoreSession() {

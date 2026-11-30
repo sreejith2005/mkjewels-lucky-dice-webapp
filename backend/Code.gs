@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.11.30-2';
+const VERSION = '2026.11.30-3';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -64,7 +64,7 @@ const SHEETS = {
 /* =========================== HTTP ENTRY POINTS =========================== */
 /** Health check: open the web-app URL in a browser. */
 function doGet() {
-  return json_({ ok: true, service: CONFIG.CAMPAIGN_NAME, version: VERSION, campaignActive: campaignOpen_(), time: nowStr_() });
+  return json_({ ok: true, service: CONFIG.CAMPAIGN_NAME, version: VERSION, mode: playFirst_() ? 'play-first' : 'form-first', campaignActive: campaignOpen_(), time: nowStr_() });
 }
 
 function doPost(e) {
@@ -107,7 +107,7 @@ function actConfig_() {
 
 function publicConfig_() {
   return {
-    playFirst: true,   // the site rolls before the form (guestRoll → claimReward)
+    playFirst: playFirst_(),   // true: roll, then form (guestRoll → claimReward). false: form, then roll (register → roll)
     campaignId: CONFIG.CAMPAIGN_ID, campaignName: CONFIG.CAMPAIGN_NAME,
     active: campaignOpen_(), offerTable: CONFIG.OFFER_TABLE, branches: CONFIG.BRANCHES,
     storeSlots: CONFIG.STORE_SLOTS, bookingDaysAhead: CONFIG.BOOKING_DAYS_AHEAD, closedWeekdays: CONFIG.CLOSED_WEEKDAYS,
@@ -187,6 +187,13 @@ function saveParticipant_(d, v, referrer) {
 }
 
 /* ---------- play first, details later ---------- */
+/**
+ * Switch: Script Property FORM_FIRST = YES → form first, then roll. Remove it (or any other value) → play first.
+ * Takes effect at once, with no new deployment. Rolls made before switching can still be claimed.
+ */
+function playFirst_() {
+  return String(PropertiesService.getScriptProperties().getProperty('FORM_FIRST') || '').trim().toUpperCase() !== 'YES';
+}
 /** The device's secret random key. Only its SHA-256 is stored. */
 function playerHash_(p) {
   const key = String(p.player || '');
@@ -209,6 +216,7 @@ function actGuestRoll_(p) {
   };
   const pre = guestRollFor_(hash);
   if (pre) return reply(pre, true);
+  if (!playFirst_()) fail_('Please enter your details to play.', 'FORM_FIRST');   // no new rolls without the form
   // Protects the Sheet from bots (per calendar minute).
   rateLimit_('groll:' + Math.floor(Date.now() / 60000), 600, 120, 'We are very busy right now. Please try again in a minute.');
   return withLock_(function () {

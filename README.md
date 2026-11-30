@@ -27,10 +27,19 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-2","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-3","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
+
+### Switch between play-first and form-first
+Play-first (roll, then form) is the default. To make customers fill in the form **before** they roll:
+1. In Apps Script, open **Project Settings → Script Properties → Add script property**. Name it `FORM_FIRST`, set the value to `YES` and save.
+2. Reload the health-check URL. It should show `"mode":"form-first"`. You don't need a new deployment.
+
+To go back, delete `FORM_FIRST`. Switching never deletes data: existing coupons and QR codes keep working, and rolls made before the switch can still be claimed.
+
+The complete old version (site and `Code.gs`) is saved on GitHub as the tag `form-first-2026.11.30`. Use the switch rather than restoring that version: the old backend can't process unclaimed play-first rolls.
 
 ### Reset before launch (`resetForLaunch`)
 Use this once, after testing and just before going live, to wipe the test data.
@@ -48,7 +57,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 239 backend checks + 30 checks at 20,000 participants + physics planner checks
+npm test                  # 247 backend checks + 30 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
