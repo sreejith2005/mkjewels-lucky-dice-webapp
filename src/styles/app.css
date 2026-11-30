@@ -3,6 +3,14 @@
 /* ---------- loader ---------- */
 #loader { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 22px; background: var(--bg); transition: opacity .45s var(--ease), visibility .45s; }
 #loader.done { opacity: 0; visibility: hidden; }
+/* shown only when the browser blocks sound until a tap */
+#enter { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); }
+#enter button { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+#enter button:focus-visible { outline: none; }
+#enter button:focus-visible .enter-cta { outline: 2px solid var(--accent); outline-offset: 4px; }
+#enter img { width: 96px; height: auto; margin-bottom: 14px; }
+#enter .enter-cta { min-width: 220px; padding: 16px 34px; border-radius: 999px; background: var(--gold-grad); color: var(--on-gold); font-size: 17px; font-weight: 500; }
+#enter small { color: var(--muted); font-size: 14px; }
 .ld-logo { width: 60px; height: auto; }
 .ld-bar { width: 120px; height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .ld-bar i { display: block; height: 100%; width: var(--p, 8%); background: var(--accent); transition: width .35s var(--ease); }
