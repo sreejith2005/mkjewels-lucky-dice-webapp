@@ -17,7 +17,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
 3. Review the `CONFIG` block at the top of the file. The settings are campaign dates, coupon validity (default 30 days), branches, store time slots, slot capacity and closed weekdays.
 4. In the editor, choose the function **`setup`** and click **Run**. Approve the permissions prompt (it only uses this Sheet).
    This creates these tabs: `Dashboard`, `Participants`, `Online_Claims`, `Store_Visits`, `Redemptions`, `Staff`, `Audit_Log`.
-5. Open the **Staff** tab. It contains `ADMIN01` with a random PIN. Add one row per staff member:
+5. Open the **Staff** tab. It contains `ADMIN01` with a random PIN. The whole team can share this one login: keep its Branch as `ALL`, set a long numeric PIN (8+ digits), and enter each salesperson's name when redeeming. If you prefer separate logins, add one row per person:
    `Staff_ID | Name | PIN | Role | Branch | Active`
    Branch is one of `BANDRA, ANDHERI, ZAVERI, CGROAD, SINDHUBHAVAN`, or `ALL`. Set Active to `NO` to revoke access immediately.
    If a PIN should start with 0, format the PIN column as plain text first.
@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.28-1","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-1","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -48,7 +48,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 205 backend checks + 27 checks at 20,000 participants + physics planner checks
+npm test                  # 209 backend checks + 27 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -92,7 +92,7 @@ Then:
 
 ## 3. How it works
 
-**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays silently; tap for sound, it stops when they move on) → registration (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → 3D dice → reward, coupon code and two QR codes → online enquiry *or* store booking.
+**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays with sound, or from the first tap if the browser blocks sound before that; muting it is remembered; it stops when they move on) → registration (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → 3D dice → reward, coupon code and two QR codes → online enquiry *or* store booking.
 
 **Discount table** (server-side; the browser can't influence it):
 

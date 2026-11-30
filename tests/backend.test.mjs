@@ -138,6 +138,9 @@ ok(call('staffLookup', { staffToken: 'nope', query: R.couponCode }).code === 'ST
 ok(call('staffLogin', { staffId: 'ADMIN01', pin: '000000' }).code === 'AUTH', 'wrong PIN rejected');
 const lg = call('staffLogin', { staffId: 'admin01', pin: staffPin });
 ok(lg.ok && lg.token, 'staff login');
+let sharedOk = true;
+for (let i = 0; i < 20; i++) sharedOk = sharedOk && call('staffLogin', { staffId: 'ADMIN01', pin: staffPin }).ok;
+ok(sharedOk, 'shared login: 20 successful sign-ins in a row are not rate-limited');
 const tampered = lg.token.replace(/^./, c => (c === 'a' ? 'b' : 'a'));
 ok(call('staffLookup', { staffToken: tampered, query: R.couponCode }).code === 'STAFF_AUTH', 'tampered staff token rejected');
 const scanUrl = `https://example.com/?c=store&t=${R.storeToken}`;
@@ -177,6 +180,17 @@ const rowIdx = sheet('Participants').findIndex(r => r[H.indexOf('Coupon_Code')] 
 sheet('Participants')[rowIdx][H.indexOf('Coupon_Expiry_Date')] = '2020-01-01';
 ok(call('staffRedeem', { staffToken: lg.token, couponCode: ex.couponCode }).code === 'EXPIRED', 'expired coupon cannot be redeemed');
 ok(call('resolve', { token: ex.onlineToken }).reward.status === 'EXPIRED', 'expired status shown');
+
+section('Staff sign-in limit');
+Object.keys(rt.state.cache).filter(k => k.startsWith('login:')).forEach(k => delete rt.state.cache[k]);
+const tries = [];
+for (let i = 0; i < 7; i++) {
+  tries.push(call('staffLogin', { staffId: 'ADMIN01', pin: '000000' }).code);
+  if (i === 2) ok(call('staffLogin', { staffId: 'ADMIN01', pin: staffPin }).ok, 'correct PIN works after 3 wrong ones');
+}
+ok(tries.slice(0, 6).every(c => c === 'AUTH') && tries[6] === 'RATE_LIMIT', 'a success does not clear failures: the 7th wrong PIN is blocked');
+ok(call('staffLogin', { staffId: 'ADMIN01', pin: staffPin }).code === 'RATE_LIMIT', 'correct PIN is also blocked while locked out');
+Object.keys(rt.state.cache).filter(k => k.startsWith('login:')).forEach(k => delete rt.state.cache[k]);
 
 section('Rate limiting & staff revocation');
 let limited = false;

@@ -90,21 +90,58 @@ const film = (() => {
     $('use', soundBtn).setAttribute('href', on ? '#i-sound' : '#i-mute');
     if (!v.paused) playBtn.hidden = true;
   };
-  const play = () => { load(); const p = v.play(); if (p && p.catch) p.catch(() => { playBtn.hidden = false; }); };
+  /** Sound is on by default; it stays off once the visitor mutes the film or the whole site. */
+  let pref = (() => { try { return localStorage.getItem('mk_film_sound') !== 'off'; } catch (e) { return true; } })();
+  const wantSound = () => pref && sfx.soundEnabled();
+  let showing = false, waiting = false, resume = false;
+  const attempt = () => { const p = v.play(); return p && p.then ? p : Promise.resolve(); };
+  const playMuted = () => {
+    v.muted = true;
+    attempt().catch((e) => { if (showing && e.name === 'NotAllowedError') playBtn.hidden = false; });
+  };
+  /** Browsers may block sound before the first tap: then play silently and turn sound on at that tap. */
+  const start = () => {
+    load();
+    if (!wantSound()) { waiting = false; playMuted(); return; }
+    v.muted = false;
+    attempt().then(() => { waiting = false; }, (e) => {
+      if (!showing || e.name !== 'NotAllowedError') return;
+      waiting = true; playMuted();
+    });
+  };
+  const onGesture = (e) => {
+    if (!waiting || !showing || v.paused || !wantSound()) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (el && el.closest('#film')) return;   // the film's own controls handle it
+    if (e.type === 'touchend' && el && el.closest('button, a, input, select, label, summary')) return;   // handled by its click
+    start();
+  };
+  ['click', 'touchend', 'keydown'].forEach((ev) => addEventListener(ev, onGesture, { capture: true, passive: true }));
   const setSound = (on) => {
-    v.muted = !on;
-    if (on) { play(); playBtn.hidden = true; }
+    pref = on; waiting = false;
+    try { localStorage.setItem('mk_film_sound', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+    if (on) {
+      if (!sfx.soundEnabled()) { sfx.setSound(true); paintSound(); }
+      playBtn.hidden = true; start();
+    } else v.muted = true;
     paint();
   };
   soundBtn.addEventListener('click', (e) => { e.stopPropagation(); sfx.unlockAudio(); setSound(v.muted || v.paused); });
   v.addEventListener('click', () => setSound(v.muted || v.paused));
-  playBtn.addEventListener('click', () => { playBtn.hidden = true; setSound(true); });
+  playBtn.addEventListener('click', () => { playBtn.hidden = true; start(); });
   ['play', 'pause', 'volumechange'].forEach((ev) => v.addEventListener(ev, paint));
+  // Never keep playing (with sound) in a background tab or behind the lock screen.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { resume = showing && !v.paused; if (resume) v.pause(); }
+    else if (resume) { resume = false; if (showing) start(); }
+  });
   return {
-    /** Home screen: play silently (sound only when asked). */
-    show() { if (autoplay) { v.muted = true; play(); } else { playBtn.hidden = false; } paint(); },
-    /** Leaving home: stop the film so it never plays over the dice. */
-    leave() { if (!v.paused) v.pause(); v.muted = true; paint(); }
+    /** Home screen: play with sound unless the visitor muted it (or the browser blocks it until a tap). */
+    show() { showing = true; if (autoplay) start(); else playBtn.hidden = false; paint(); },
+    /** Leaving home: stop the film so it never plays over the dice. The saved choice is kept. */
+    leave() { showing = waiting = resume = false; if (!v.paused) v.pause(); v.muted = true; paint(); },
+    /** The top-bar sound button changed. */
+    sync() { if (showing && !v.paused) start(); paint(); }
   };
 })();
 
@@ -129,7 +166,7 @@ function paintSound() {
   soundBtn.innerHTML = `<svg class="icon"><use href="#i-${on ? 'sound' : 'mute'}"/></svg>`;
   soundBtn.setAttribute('aria-pressed', String(on)); soundBtn.setAttribute('aria-label', on ? 'Sound on, tap to mute' : 'Sound off, tap to unmute');
 }
-soundBtn.addEventListener('click', () => { sfx.setSound(!sfx.soundEnabled()); paintSound(); sfx.tap(); });
+soundBtn.addEventListener('click', () => { sfx.setSound(!sfx.soundEnabled()); paintSound(); film.sync(); sfx.tap(); });
 paintSound();
 addEventListener('pointerdown', () => sfx.unlockAudio(), { capture: true });
 addEventListener('keydown', () => sfx.unlockAudio(), { capture: true });

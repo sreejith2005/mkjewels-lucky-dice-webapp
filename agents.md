@@ -14,7 +14,7 @@ This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond j
 ```bash
 npm install
 npm run dev            # http://localhost:5173 — PREVIEW MODE (no backend needed, see below)
-npm test               # backend business rules (205 checks) + 20,000-participant scale test (27 checks, prints timings) + physics planner. Must pass.
+npm test               # backend business rules (209 checks) + 20,000-participant scale test (27 checks, prints timings) + physics planner. Must pass.
 npm run build          # production build → dist/ (needs VITE_API_URL in .env; fails on Vercel production without it)
 npm run preview        # serve dist/
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, Permissions-Policy, caching) applied locally
@@ -87,6 +87,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 - **Free text:** pass it through `cleanText_()` to neutralise formulas and HTML. Validate choices with `oneOf_` / `cleanList_` against `CONFIG` lists.
 - **Adding a column:** append it to the **end** of the `headers` array in `SHEETS`. `ensureHeaders_()` adds missing headers to the end of row 1 of a live sheet automatically. In preview, bump the localStorage key in `preview-backend.js` (now `mk_preview_db_v2`).
 - **New action:** add `actX_` + an entry in `ACTIONS`, add tests in `tests/backend.test.mjs`, then call it via `api('x', {...})`.
+- **Staff login:** the whole team shares one `Staff` row. The sign-in limit is 6 **failed** attempts per Staff ID per fixed 15-minute window; successful sign-ins are refunded (`rateLimitRefund_`) and never clear failures.
 - **Deploying:** after any `Code.gs` edit, the user must paste the new file into Apps Script and run **Deploy → Manage deployments → Edit → New version** (keeps the same URL). Say this in your summary.
 
 ## Changing the frontend
@@ -117,7 +118,7 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 - **Throw feel:** dice rest on the felt; when held they lift to ~1.2 units and are thrown down (landing in ~0.15 s). All feel parameters live in `TUNE` in `physics.js` (G −28). The planner re-plans throws with less than `minRoll` (1.6 s) of tumbling on the felt or more than `maxBounce` (0.2 s) of hopping, and rejects anything over 3.4 s. Playback runs at 0.92× and the last 0.6 s at 0.72×. Result: ~2 s of rolling on the tray.
 - **Sounds:** impacts are short modal "knocks" (`knock()` in `audio.js`): dry resin clacks die-to-die, muffled toks on velvet, firmer knocks off rails. Soft felt contacts (≥0.45) are recorded so the tumble patters. No bell-like ringing on impacts.
 - **Fun rolls:** after the real roll, "Roll again for fun" (or touching the settled tray, then swipe/shake) rolls random values locally. It never calls the server and never changes `S.result` or the coupon; the readout says "Fun roll" and the note says the reward stays the same.
-- **Campaign film (Jiyo Saj Ke):** home screen only, `#film-video` (`public/film/jiyo-saj-ke-720.mp4`, `-1080.mp4` for large screens, `poster.jpg`). Muted autoplay loop (sound only when the user taps "Tap for sound" or the video); no autoplay on Save-Data/2G or reduced motion. `go()` pauses and re-mutes it whenever the home screen is left, so it never plays over the dice. The 665 MB ProRes master (`public/brand/FILM 1.mov`) is git-ignored; re-encode with ffmpeg (H.264 CRF 24–25, AAC, `+faststart`) if the film changes.
+- **Campaign film (Jiyo Saj Ke):** home screen only, `#film-video` (`public/film/jiyo-saj-ke-720.mp4`, `-1080.mp4` for large screens, `poster.jpg`). Autoplay loop with **sound on by default**. If the browser blocks sound before a gesture, it plays silently and turns sound on at the first tap. Muting the film is remembered (`mk_film_sound` = `off`), and the top-bar sound button (`mk_sound`) mutes it too. It pauses when the tab is hidden. No autoplay on Save-Data/2G or reduced motion. `go()` pauses and re-mutes it whenever the home screen is left, so it never plays over the dice. The 665 MB ProRes master (`public/brand/FILM 1.mov`) is git-ignored; re-encode with ffmpeg (H.264 CRF 24–25, AAC, `+faststart`) if the film changes.
 - **Top bar:** text wordmark "MK JEWELS" only (no image logo).
 - **Theme default:** light (white & gold) unless the visitor chose dark (`mk_theme`).
 - **Home screen:** film, campaign line, one-line headline, Play now; the discount table is a collapsed `<details>` (open by default on desktop). Keep it this lean.

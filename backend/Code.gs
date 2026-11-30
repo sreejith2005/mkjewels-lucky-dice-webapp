@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.11.28-1';
+const VERSION = '2026.11.30-1';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -347,12 +347,15 @@ function actStaffLogin_(p) {
   const id = String(p.staffId || '').trim().toUpperCase();
   const pin = String(p.pin || '').trim();
   if (!id || !pin) fail_('Enter your Staff ID and PIN.', 'AUTH');
-  rateLimit_('login:' + id, 6, 900, 'Too many attempts. Try again in 15 minutes.');
+  // Fixed 15-minute windows, and only failed sign-ins count (see the refund below): the whole team shares one login.
+  const limitKey = 'login:' + id + ':' + Math.floor(Date.now() / 900000);
+  rateLimit_(limitKey, 6, 900, 'Too many attempts. Try again in 15 minutes.');
   const staff = readTable_(sheet_(SHEETS.STAFF)).find(function (r) { return String(r.Staff_ID).toUpperCase() === id; });
   if (!staff || String(staff.PIN) !== pin || String(staff.Active).toUpperCase() !== 'YES') {
     audit_(id, 'STAFF_LOGIN_FAILED', id, '');
     fail_('Staff ID or PIN is incorrect.', 'AUTH');
   }
+  rateLimitRefund_(limitKey, 900);
   const payload = { id: staff.Staff_ID, name: staff.Name, role: staff.Role, branch: staff.Branch || 'ALL', exp: Date.now() + CONFIG.STAFF_SESSION_HOURS * 3600000 };
   const body = b64url_(JSON.stringify(payload));
   audit_(staff.Staff_ID, 'STAFF_LOGIN', staff.Staff_ID, '');
@@ -675,6 +678,11 @@ function rateLimit_(key, max, seconds, msg) {
   const n = Number(cache.get(key) || 0) + 1;
   cache.put(key, String(n), seconds);
   if (n > max) fail_(msg, 'RATE_LIMIT');
+}
+/** Takes back one rateLimit_ count, without clearing earlier failures. */
+function rateLimitRefund_(key, seconds) {
+  const cache = CacheService.getScriptCache();
+  cache.put(key, String(Math.max(0, Number(cache.get(key) || 0) - 1)), seconds);
 }
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
