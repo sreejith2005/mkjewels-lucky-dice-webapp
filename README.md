@@ -92,7 +92,7 @@ Then:
 
 ## 3. How it works
 
-**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays with sound; if the browser blocks sound, a "Tap to enter" screen comes first; muting it is remembered; it stops when they move on) → registration (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → 3D dice → reward, coupon code and two QR codes → online enquiry *or* store booking.
+**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays with sound, or from the first tap if the browser blocks sound before that; muting it is remembered; it stops when they move on) → registration (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → 3D dice → reward, coupon code and two QR codes → online enquiry *or* store booking.
 
 **Discount table** (server-side; the browser can't influence it):
 

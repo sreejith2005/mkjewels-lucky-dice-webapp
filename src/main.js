@@ -99,37 +99,19 @@ const film = (() => {
     v.muted = true;
     attempt().catch((e) => { if (showing && e.name === 'NotAllowedError') playBtn.hidden = false; });
   };
-  /**
-   * Browsers only allow sound after a tap. If it is blocked on arrival, a full-screen "Tap to enter"
-   * provides that tap, so the film opens with sound. Shown at most once per page load.
-   */
-  let gated = false, gate = null;
-  const closeGate = () => { if (!gate) return; const g = gate; gate = null; g.close(); g.remove(); };
-  const openGate = () => {
-    gated = true;
-    gate = document.createElement('dialog');
-    gate.id = 'enter';
-    gate.setAttribute('aria-label', 'Welcome to MK Jewels');
-    gate.innerHTML = `<button type="button"><img src="/brand/mk-logo.png" alt="MK Jewels" /><span class="enter-cta">Tap to enter</span><small>The film plays with sound</small></button>`;
-    const enter = () => { closeGate(); sfx.unlockAudio(); if (showing) start(); };
-    $('button', gate).addEventListener('click', enter);
-    gate.addEventListener('cancel', (e) => { e.preventDefault(); enter(); });
-    document.body.append(gate);
-    gate.showModal();
-  };
-  /** Play with sound if wanted; if the browser still blocks it, play silently until the next tap. */
+  /** Browsers may block sound before the first tap: then play silently and turn sound on at that tap. */
   const start = () => {
     load();
     if (!wantSound()) { waiting = false; playMuted(); return; }
     v.muted = false;
     attempt().then(() => { waiting = false; }, (e) => {
       if (!showing || e.name !== 'NotAllowedError') return;
-      if (!gated) { try { openGate(); return; } catch (err) { closeGate(); /* no <dialog>: play silently */ } }
       waiting = true; playMuted();
     });
   };
   const onGesture = (e) => {
     if (!waiting || !showing || v.paused || !wantSound()) return;
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;   // a scroll is not a tap: trying now would interrupt the film
     const el = e.target instanceof Element ? e.target : null;
     if (el && el.closest('#film')) return;   // the film's own controls handle it
     if (e.type === 'touchend' && el && el.closest('button, a, input, select, label, summary')) return;   // handled by its click
@@ -158,7 +140,7 @@ const film = (() => {
     /** Home screen: play with sound unless the visitor muted it (or the browser blocks it until a tap). */
     show() { showing = true; if (autoplay) start(); else playBtn.hidden = false; paint(); },
     /** Leaving home: stop the film so it never plays over the dice. The saved choice is kept. */
-    leave() { closeGate(); showing = waiting = resume = false; if (!v.paused) v.pause(); v.muted = true; paint(); },
+    leave() { showing = waiting = resume = false; if (!v.paused) v.pause(); v.muted = true; paint(); },
     /** The top-bar sound button changed. */
     sync() { if (showing && !v.paused) start(); paint(); }
   };
