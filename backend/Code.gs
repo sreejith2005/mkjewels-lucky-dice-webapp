@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.11.30-1';
+const VERSION = '2026.11.30-2';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -53,6 +53,7 @@ const CONFIG = {
 
 const SHEETS = {
   PARTICIPANTS: { name: 'Participants', headers: ['Customer_ID', 'Registered_At', 'Updated_At', 'Full_Name', 'Country_Code', 'Mobile', 'Normalized_Mobile', 'City', 'PINCODE', 'State', 'Country', 'Birthday', 'Anniversary', 'Terms_Accepted_At', 'Marketing_Consent', 'Campaign_ID', 'Source', 'Game_ID', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Rolled_At', 'Coupon_Code', 'Coupon_Issue_Date', 'Coupon_Expiry_Date', 'Coupon_Status', 'Online_QR_ID', 'Online_Token_Hash', 'Store_QR_ID', 'Store_Token_Hash', 'Online_Claim_Status', 'Store_Visit_Status', 'Visited_At', 'Redeemed_At', 'Redeemed_By', 'Referral_Code', 'Referred_By_Code', 'Referred_By_Customer_ID', 'Referred_By_Name', 'Referred_By_Mobile'] },
+  ROLLS: { name: 'Guest_Rolls', headers: ['Roll_ID', 'Rolled_At', 'Campaign_ID', 'Player_Hash', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Status', 'Claimed_At', 'Customer_ID', 'Coupon_Code', 'Source'] },
   ONLINE: { name: 'Online_Claims', headers: ['Online_Claim_ID', 'Submitted_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'PINCODE', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Product_Interest', 'Contact_Method', 'Preferred_Date', 'Preferred_Time', 'Notes', 'Claim_Status', 'Lead_Status', 'Assigned_To', 'Follow_Up_Notes'] },
   STORE: { name: 'Store_Visits', headers: ['Appointment_ID', 'Booked_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Branch_ID', 'Branch', 'Branch_City', 'Appointment_Date', 'Appointment_Time', 'Product_Interest', 'Notes', 'Appointment_Status', 'Reschedule_Count', 'Visit_ID', 'Visited_At', 'Checked_In_By', 'Assigned_To', 'Follow_Up_Notes'] },
   REDEMPTIONS: { name: 'Redemptions', headers: ['Redemption_ID', 'Redeemed_At', 'Coupon_Code', 'Customer_ID', 'Full_Name', 'Mobile', 'Offer_Percent', 'Channel', 'Branch', 'Invoice_No', 'Jewellery_Category', 'Salesperson', 'Original_Making_Charges', 'Discount_Amount', 'Final_Making_Charges', 'Invoice_Value', 'Redeemed_By'] },
@@ -77,7 +78,8 @@ function json_(obj) {
 }
 
 const ACTIONS = {
-  config: actConfig_, register: actRegister_, restore: actRestore_, roll: actRoll_,
+  config: actConfig_, guestRoll: actGuestRoll_, claimReward: actClaimReward_,
+  register: actRegister_, restore: actRestore_, roll: actRoll_,
   resolve: actResolve_, submitOnline: actSubmitOnline_, availability: actAvailability_,
   bookStore: actBookStore_, cancelStore: actCancelStore_, referrer: actReferrer_, logClientError: actLogClientError_,
   staffLogin: actStaffLogin_, staffLookup: actStaffLookup_, staffVisit: actStaffVisit_, staffRedeem: actStaffRedeem_
@@ -105,6 +107,7 @@ function actConfig_() {
 
 function publicConfig_() {
   return {
+    playFirst: true,   // the site rolls before the form (guestRoll → claimReward)
     campaignId: CONFIG.CAMPAIGN_ID, campaignName: CONFIG.CAMPAIGN_NAME,
     active: campaignOpen_(), offerTable: CONFIG.OFFER_TABLE, branches: CONFIG.BRANCHES,
     storeSlots: CONFIG.STORE_SLOTS, bookingDaysAhead: CONFIG.BOOKING_DAYS_AHEAD, closedWeekdays: CONFIG.CLOSED_WEEKDAYS,
@@ -117,63 +120,164 @@ function actRegister_(p) {
   if (!campaignOpen_()) fail_('This campaign is not active right now.', 'CLOSED');
   const v = validateRegistration_(p);
   rateLimit_('reg:' + v.normalized, 8, 600, 'Too many attempts. Please wait a few minutes and try again.');
-
   // Outside the lock: fast rejection of numbers that already played, and the referrer lookup (read-only).
-  const pre = inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized));
-  if (pre && pre.Game_ID) {
-    audit_('CUSTOMER', 'REGISTER_BLOCKED_ALREADY_PLAYED', pre.Customer_ID, '');
-    fail_('This mobile number has already played. Please use a different mobile number.', 'ALREADY_PLAYED');
-  }
-  // Who invited this player (referral link ?ref=CODE). Self-referrals and unknown codes are ignored.
-  let referrer = v.ref ? inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Referral_Code', v.ref)) : null;
-  if (referrer && referrer.Normalized_Mobile === v.normalized) referrer = null;
+  assertNotPlayed_(inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized)));
+  const referrer = referrerFor_(v);
 
   return withLock_(function () {
-    const sh = sheet_(SHEETS.PARTICIPANTS);
-    // Re-check inside the lock: another request may have registered or rolled this number meanwhile.
-    const matches = findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized);
-    const existing = inCampaign_(matches);
-    const now = nowStr_();
-    let row, isNew = false;
-    if (existing && existing.Game_ID) {
-      audit_('CUSTOMER', 'REGISTER_BLOCKED_ALREADY_PLAYED', existing.Customer_ID, '');
-      fail_('This mobile number has already played. Please use a different mobile number.', 'ALREADY_PLAYED');
-    }
-    if (existing) {
-      row = existing;
-      // Update permitted details, keep history (IDs, game, coupon) untouched.
-      Object.assign(row, {
-        Updated_At: now, Full_Name: v.name, City: v.city, PINCODE: v.pincode, State: v.state || row.State,
-        Country: v.country || row.Country, Birthday: v.birthday || row.Birthday, Anniversary: v.anniversary || row.Anniversary,
-        Marketing_Consent: v.marketing ? 'YES' : (row.Marketing_Consent || 'NO')
-      });
-      writeRow_(sh, row._row, row);
-      audit_('CUSTOMER', 'REGISTER_RETURNING', row.Customer_ID, '');
-    } else {
-      isNew = true;
-      // Reuse the Customer_ID if this mobile exists from an earlier campaign.
-      const prior = matches[0];
-      const customerId = prior ? prior.Customer_ID : 'MKC-' + nextSeq_('CUSTOMER', CONFIG.CUSTOMER_START);
-      row = {
-        Customer_ID: customerId, Registered_At: now, Updated_At: now, Full_Name: v.name, Country_Code: '+' + v.cc,
-        Mobile: v.phone, Normalized_Mobile: v.normalized, City: v.city, PINCODE: v.pincode, State: v.state, Country: v.country,
-        Birthday: v.birthday, Anniversary: v.anniversary, Terms_Accepted_At: v.terms ? now : '', Marketing_Consent: v.marketing ? 'YES' : 'NO',
-        Campaign_ID: CONFIG.CAMPAIGN_ID, Source: v.source || CONFIG.SOURCE,
-        Referral_Code: referralCode_(customerId)
-      };
-      if (referrer) {
-        Object.assign(row, { Referred_By_Code: v.ref, Referred_By_Customer_ID: referrer.Customer_ID, Referred_By_Name: referrer.Full_Name, Referred_By_Mobile: referrer.Country_Code + ' ' + referrer.Mobile });
-        audit_('CUSTOMER', 'REFERRED', customerId, 'by ' + referrer.Customer_ID + ' (' + v.ref + ')');
-      }
-      appendRow_(sh, row);
-      audit_('CUSTOMER', 'REGISTER', customerId, v.marketing ? 'marketing consent: yes' : 'marketing consent: no');
-    }
+    const d = draftParticipant_(v, referrer);   // re-checks inside the lock
+    saveParticipant_(d, v, referrer);
     return {
-      session: signSession_(row.Customer_ID),
-      firstName: firstName_(row.Full_Name),
-      returning: !isNew,
+      session: signSession_(d.row.Customer_ID),
+      firstName: firstName_(d.row.Full_Name),
+      returning: !d.isNew,
       result: null   // a number with a game never reaches this point (ALREADY_PLAYED above)
     };
+  });
+}
+
+function assertNotPlayed_(row) {
+  if (!row || !row.Game_ID) return;
+  audit_('CUSTOMER', 'REGISTER_BLOCKED_ALREADY_PLAYED', row.Customer_ID, '');
+  fail_('This mobile number has already played. Please use a different mobile number.', 'ALREADY_PLAYED');
+}
+/** Who invited this player (referral link ?ref=CODE). Self-referrals and unknown codes are ignored. */
+function referrerFor_(v) {
+  const r = v.ref ? inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Referral_Code', v.ref)) : null;
+  return r && r.Normalized_Mobile !== v.normalized ? r : null;
+}
+/** Builds (does not write) the participant row for these details. Call inside the lock. */
+function draftParticipant_(v, referrer) {
+  // Another request may have registered or played this number meanwhile.
+  const matches = findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized);
+  const existing = inCampaign_(matches);
+  const now = nowStr_();
+  assertNotPlayed_(existing);
+  if (existing) {
+    // Update permitted details, keep history (IDs, referral) untouched.
+    Object.assign(existing, {
+      Updated_At: now, Full_Name: v.name, City: v.city, PINCODE: v.pincode, State: v.state || existing.State,
+      Country: v.country || existing.Country, Birthday: v.birthday || existing.Birthday, Anniversary: v.anniversary || existing.Anniversary,
+      Marketing_Consent: v.marketing ? 'YES' : (existing.Marketing_Consent || 'NO')
+    });
+    return { row: existing, isNew: false };
+  }
+  // Reuse the Customer_ID if this mobile exists from an earlier campaign.
+  const customerId = matches[0] ? matches[0].Customer_ID : 'MKC-' + nextSeq_('CUSTOMER', CONFIG.CUSTOMER_START);
+  const row = {
+    Customer_ID: customerId, Registered_At: now, Updated_At: now, Full_Name: v.name, Country_Code: '+' + v.cc,
+    Mobile: v.phone, Normalized_Mobile: v.normalized, City: v.city, PINCODE: v.pincode, State: v.state, Country: v.country,
+    Birthday: v.birthday, Anniversary: v.anniversary, Terms_Accepted_At: v.terms ? now : '', Marketing_Consent: v.marketing ? 'YES' : 'NO',
+    Campaign_ID: CONFIG.CAMPAIGN_ID, Source: v.source || CONFIG.SOURCE,
+    Referral_Code: referralCode_(customerId)
+  };
+  if (referrer) Object.assign(row, { Referred_By_Code: v.ref, Referred_By_Customer_ID: referrer.Customer_ID, Referred_By_Name: referrer.Full_Name, Referred_By_Mobile: referrer.Country_Code + ' ' + referrer.Mobile });
+  return { row: row, isNew: true };
+}
+function saveParticipant_(d, v, referrer) {
+  const sh = sheet_(SHEETS.PARTICIPANTS);
+  if (!d.isNew) {
+    writeRow_(sh, d.row._row, d.row);
+    audit_('CUSTOMER', 'REGISTER_RETURNING', d.row.Customer_ID, '');
+    return;
+  }
+  appendRow_(sh, d.row);
+  if (referrer) audit_('CUSTOMER', 'REFERRED', d.row.Customer_ID, 'by ' + referrer.Customer_ID + ' (' + v.ref + ')');
+  audit_('CUSTOMER', 'REGISTER', d.row.Customer_ID, v.marketing ? 'marketing consent: yes' : 'marketing consent: no');
+}
+
+/* ---------- play first, details later ---------- */
+/** The device's secret random key. Only its SHA-256 is stored. */
+function playerHash_(p) {
+  const key = String(p.player || '');
+  if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) fail_('Please refresh the page and try again.', 'BAD_PLAYER');
+  return sha256Hex_('player|' + CONFIG.CAMPAIGN_ID + '|' + key);
+}
+function guestRollFor_(hash) { return inCampaign_(findRows_(SHEETS.ROLLS, 'Player_Hash', hash)); }
+/** All a guest may see: dice and discount. NEVER add a coupon code, QR token, session or customer detail here. */
+function publicGuestRoll_(r) {
+  return { dice: [Number(r.Dice_1), Number(r.Dice_2)], total: Number(r.Dice_Total), offer: Number(r.Offer_Percent), jackpot: r.Is_Jackpot === 'YES' };
+}
+
+/** Public: roll before giving any details. One roll per device key; a repeat returns the same roll. Issues no coupon. */
+function actGuestRoll_(p) {
+  if (!campaignOpen_()) fail_('This campaign is not active right now.', 'CLOSED');
+  const hash = playerHash_(p);
+  const reply = function (r, existing) {
+    if (r.Status === 'CLAIMED') fail_('This roll has already been claimed.', 'ROLL_USED');
+    return { roll: publicGuestRoll_(r), existing: existing };
+  };
+  const pre = guestRollFor_(hash);
+  if (pre) return reply(pre, true);
+  // Protects the Sheet from bots (per calendar minute).
+  rateLimit_('groll:' + Math.floor(Date.now() / 60000), 600, 120, 'We are very busy right now. Please try again in a minute.');
+  return withLock_(function () {
+    const again = guestRollFor_(hash);   // re-check inside the lock
+    if (again) return reply(again, true);
+    const d1 = secureDie_(), d2 = secureDie_();
+    const row = {
+      Roll_ID: 'GR-' + pad_(nextSeq_('GUEST_ROLL', 1), 6), Rolled_At: nowStr_(), Campaign_ID: CONFIG.CAMPAIGN_ID, Player_Hash: hash,
+      Dice_1: d1, Dice_2: d2, Dice_Total: d1 + d2, Offer_Percent: offerFor_(d1, d2), Is_Jackpot: (d1 === 6 && d2 === 6) ? 'YES' : 'NO',
+      Status: 'UNCLAIMED', Source: cleanText_(p.source, 40) || CONFIG.SOURCE
+    };
+    appendRow_(sheet_(SHEETS.ROLLS), row);
+    return reply(row, false);
+  });
+}
+
+/**
+ * Public: the form after the roll. Validates the details, then issues the coupon and QR tokens for the saved roll.
+ * The dice always come from Guest_Rolls, never from the browser. One coupon per roll and one per mobile number.
+ * Participants.Game_ID = Roll_ID is the source of truth for "claimed", so a half-finished request can't issue two coupons.
+ */
+function actClaimReward_(p) {
+  if (!campaignOpen_()) fail_('This campaign is not active right now.', 'CLOSED');
+  const hash = playerHash_(p);
+  const v = validateRegistration_(p);
+  rateLimit_('reg:' + v.normalized, 8, 600, 'Too many attempts. Please wait a few minutes and try again.');
+  const reply = function (row, existing) {
+    return { session: signSession_(row.Customer_ID), firstName: firstName_(row.Full_Name), result: buildResult_(row), existing: existing };
+  };
+  // The roll's owner if it was already claimed with this same number (a retry); fails if another number has it.
+  const claimedBy = function (roll) {
+    const owner = findBy_(SHEETS.PARTICIPANTS, 'Game_ID', roll.Roll_ID);
+    if (owner && owner.Normalized_Mobile !== v.normalized) fail_('This roll has already been claimed.', 'ROLL_USED');
+    return owner;
+  };
+  const roll = guestRollFor_(hash);
+  if (!roll) fail_('Please roll the dice first.', 'NO_ROLL');
+  const pre = claimedBy(roll);
+  if (pre) return reply(pre, true);
+  assertNotPlayed_(inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized)));
+  const referrer = referrerFor_(v);
+
+  const out = withLock_(function () {
+    const r = guestRollFor_(hash);   // re-check everything inside the lock
+    if (!r) fail_('Please roll the dice first.', 'NO_ROLL');
+    const owner = claimedBy(r);
+    if (owner) return { row: owner, existing: true };
+    const d = draftParticipant_(v, referrer);
+    issueCoupon_(d.row, Number(r.Dice_1), Number(r.Dice_2), r.Roll_ID, r.Rolled_At);
+    saveParticipant_(d, v, referrer);
+    Object.assign(r, { Status: 'CLAIMED', Claimed_At: nowStr_(), Customer_ID: d.row.Customer_ID, Coupon_Code: d.row.Coupon_Code });
+    writeRow_(sheet_(SHEETS.ROLLS), r._row, r);
+    audit_('CUSTOMER', 'REWARD_CLAIMED', d.row.Customer_ID, r.Roll_ID + ' → ' + d.row.Coupon_Code + ' | ' + d.row.Offer_Percent + '%');
+    return { row: d.row, existing: false };
+  });
+  return reply(out.row, out.existing);
+}
+
+/** Puts a saved dice result and a new coupon on a participant row (does not write it). Call inside the lock. */
+function issueCoupon_(row, d1, d2, gameId, rolledAt) {
+  const seq = nextSeq_('COUPON', 1);
+  const coupon = CONFIG.COUPON_PREFIX + '-' + istParts_(new Date()).y + '-' + pad_(seq, 6);
+  return Object.assign(row, {
+    Updated_At: nowStr_(), Game_ID: gameId || 'G-' + pad_(seq, 6), Dice_1: d1, Dice_2: d2, Dice_Total: d1 + d2, Offer_Percent: offerFor_(d1, d2),
+    Is_Jackpot: (d1 === 6 && d2 === 6) ? 'YES' : 'NO', Rolled_At: rolledAt || nowStr_(), Coupon_Code: coupon,
+    Coupon_Issue_Date: todayStr_(), Coupon_Expiry_Date: addDays_(todayStr_(), CONFIG.COUPON_VALIDITY_DAYS), Coupon_Status: 'ACTIVE',
+    Online_QR_ID: 'QRO-' + pad_(seq, 6), Online_Token_Hash: sha256Hex_(qrToken_('ONLINE', coupon)),
+    Store_QR_ID: 'QRS-' + pad_(seq, 6), Store_Token_Hash: sha256Hex_(qrToken_('STORE', coupon)),
+    Online_Claim_Status: 'NOT_CLAIMED', Store_Visit_Status: 'NOT_BOOKED'
   });
 }
 
@@ -208,24 +312,9 @@ function actRoll_(p) {
     if (row.Game_ID) return { row: row, existing: true };
 
     const d1 = secureDie_(), d2 = secureDie_();
-    const total = d1 + d2;
-    const offer = offerFor_(d1, d2);
-    const now = new Date();
-    const seq = nextSeq_('COUPON', 1);
-    const year = istParts_(now).y;
-    const coupon = CONFIG.COUPON_PREFIX + '-' + year + '-' + pad_(seq, 6);
-    const expiry = addDays_(todayStr_(), CONFIG.COUPON_VALIDITY_DAYS);
-
-    Object.assign(row, {
-      Updated_At: nowStr_(), Game_ID: 'G-' + pad_(seq, 6), Dice_1: d1, Dice_2: d2, Dice_Total: total, Offer_Percent: offer,
-      Is_Jackpot: (d1 === 6 && d2 === 6) ? 'YES' : 'NO', Rolled_At: nowStr_(), Coupon_Code: coupon,
-      Coupon_Issue_Date: todayStr_(), Coupon_Expiry_Date: expiry, Coupon_Status: 'ACTIVE',
-      Online_QR_ID: 'QRO-' + pad_(seq, 6), Online_Token_Hash: sha256Hex_(qrToken_('ONLINE', coupon)),
-      Store_QR_ID: 'QRS-' + pad_(seq, 6), Store_Token_Hash: sha256Hex_(qrToken_('STORE', coupon)),
-      Online_Claim_Status: 'NOT_CLAIMED', Store_Visit_Status: 'NOT_BOOKED'
-    });
+    issueCoupon_(row, d1, d2);
     writeRow_(sh, row._row, row);
-    audit_('CUSTOMER', 'GAME_COMPLETED', row.Customer_ID, coupon + ' | ' + d1 + '+' + d2 + '=' + total + ' → ' + offer + '%');
+    audit_('CUSTOMER', 'GAME_COMPLETED', row.Customer_ID, row.Coupon_Code + ' | ' + d1 + '+' + d2 + '=' + row.Dice_Total + ' → ' + row.Offer_Percent + '%');
     return { row: row, existing: false };
   });
   return { result: buildResult_(out.row), existing: out.existing };
@@ -868,7 +957,7 @@ function backfillReferralCodes_() {
 
 /**
  * RUN BY HAND before launch (Apps Script editor → choose resetForLaunch → Run).
- * Deletes every data row (headers stay) in Participants, Online_Claims, Store_Visits, Redemptions and Audit_Log
+ * Deletes every data row (headers stay) in Participants, Guest_Rolls, Online_Claims, Store_Visits, Redemptions and Audit_Log
  * and resets the ID counters. The Staff tab and the SECRET Script Property are never touched.
  * Safety catch: refuses unless Script Property CONFIRM_RESET = YES, and deletes that property afterwards.
  */
@@ -880,7 +969,7 @@ function resetForLaunch() {
   try {
     return withLock_(function () {
       const cleared = [];
-      [SHEETS.PARTICIPANTS, SHEETS.ONLINE, SHEETS.STORE, SHEETS.REDEMPTIONS, SHEETS.AUDIT].forEach(function (def) {
+      [SHEETS.PARTICIPANTS, SHEETS.ROLLS, SHEETS.ONLINE, SHEETS.STORE, SHEETS.REDEMPTIONS, SHEETS.AUDIT].forEach(function (def) {
         const sh = sheet_(def);
         const last = sh.getLastRow();
         if (last > 1) sh.getRange(2, 1, last - 1, Math.max(sh.getLastColumn(), def.headers.length)).clearContent();
@@ -905,6 +994,8 @@ function buildDashboard_() {
     ['MK JEWELS – LUCKY DOUBLE DICE', ''],
     ['Live campaign summary (updates automatically)', ''],
     ['', ''],
+    ['Dice rolled before the form', '=COUNTA(' + col(SHEETS.ROLLS, 'Roll_ID') + ')'],
+    ['…of which claimed with the form', '=COUNTIF(' + col(SHEETS.ROLLS, 'Status') + ',"CLAIMED")'],
     ['Registered customers', '=COUNTA(' + col(P, 'Customer_ID') + ')'],
     ['Dice games completed', '=COUNTA(' + col(P, 'Game_ID') + ')'],
     ['Coupons issued', '=COUNTA(' + col(P, 'Coupon_Code') + ')'],
@@ -924,8 +1015,8 @@ function buildDashboard_() {
   offers.forEach(function (o) { rows.push([o + '% OFF', '=COUNTIF(' + col(P, 'Offer_Percent') + ',"' + o + '")']); });
   sh.getRange(1, 1, rows.length, 2).setValues(rows);
   sh.getRange(1, 1).setFontSize(16).setFontWeight('bold').setFontColor('#C9A45C');
-  sh.getRange(4, 1, 12, 1).setFontWeight('bold');
-  sh.getRange(17, 1, 1, 2).setFontWeight('bold').setBackground('#101010').setFontColor('#D4B477');
+  sh.getRange(4, 1, 14, 1).setFontWeight('bold');
+  sh.getRange(19, 1, 1, 2).setFontWeight('bold').setBackground('#101010').setFontColor('#D4B477');
   sh.setColumnWidth(1, 300); sh.setColumnWidth(2, 140);
   // Top referrers: who invited how many players (updates live)
   const refId = colLetter_(P.headers.indexOf('Referred_By_Customer_ID') + 1), refName = colLetter_(P.headers.indexOf('Referred_By_Name') + 1);

@@ -28,7 +28,7 @@ function runtime() {
 }
 
 export async function previewCall(action, payload) {
-  const delay = action === 'roll' ? 700 : 350;
+  const delay = action === 'roll' || action === 'guestRoll' ? 700 : 350;
   await new Promise((r) => setTimeout(r, delay + Math.random() * 300));
   return JSON.parse(JSON.stringify(runtime().handleRequest_(action, payload)));
 }

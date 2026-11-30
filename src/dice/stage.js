@@ -205,7 +205,7 @@ function planAsync(tray, hand, velocity, power) {
 
 /* ------------------------------------------------------------------ stage */
 export class DiceStage {
-  constructor(host, { mode = 'game', quality = 'high', reducedMotion = false, logoUrl = '/brand/mk-logo.png' } = {}) {
+  constructor(host, { mode = 'game', interactive = true, quality = 'high', reducedMotion = false, logoUrl = '/brand/mk-logo.png' } = {}) {
     this.el = host; this.mode = mode; this.reduced = reducedMotion; this.low = quality === 'low';
     this.listeners = {};
     this.state = 'idle';
@@ -232,7 +232,7 @@ export class DiceStage {
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     const cv = r.domElement;
     cv.className = 'dice-canvas';
-    cv.style.touchAction = mode === 'game' ? 'none' : 'pan-y';
+    cv.style.touchAction = mode === 'game' && interactive ? 'none' : 'pan-y';
     cv.setAttribute('role', 'img');
     cv.setAttribute('aria-label', mode === 'game' ? 'Golden dice tray. Swipe the dice up to throw them.' : 'Two golden dice');
     host.appendChild(cv);
@@ -265,7 +265,7 @@ export class DiceStage {
     this.buildParticles();
     this.resetHand(true);
     this.dice.forEach((d, i) => d.position.copy(this.handPos[i]));
-    if (mode === 'game') this.bindPointer();
+    if (mode === 'game' && interactive) this.bindPointer();   // the home-screen demo is watch-only
 
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
     this.io = new IntersectionObserver((e) => { this.visible = e[0].isIntersecting; }, { threshold: 0 }); this.io.observe(host);

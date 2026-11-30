@@ -57,6 +57,15 @@ people.forEach((o, i) => {
   }
 });
 Object.assign(rt.state.props, { SEQ_CUSTOMER: String(100000 + N), SEQ_COUPON: String(N), SEQ_APPOINTMENT: String(appts) });
+const GH = S.Guest_Rolls ? S.Guest_Rolls[0] : null;   // missing in older backends
+const gKey = (i) => 'player-key-'.padEnd(34, 'x') + pad(i, 6);
+if (GH) {
+  for (let i = 0; i < N; i++) {
+    const o = { Roll_ID: 'GR-' + pad(i + 1, 6), Rolled_At: today + ' 09:00:00', Campaign_ID: CAMPAIGN, Player_Hash: sha('player|' + CAMPAIGN + '|' + gKey(i)), Dice_1: 2, Dice_2: 5, Dice_Total: 7, Offer_Percent: 30, Is_Jackpot: 'NO', Status: 'UNCLAIMED' };
+    S.Guest_Rolls.push(GH.map((h) => String(o[h] ?? '')));
+  }
+  rt.state.props.SEQ_GUEST_ROLL = String(N);
+}
 const buildMs = performance.now() - t0;
 
 /* ---------- timing helper ---------- */
@@ -128,6 +137,14 @@ ok(call('staffRedeem', { staffToken: st, couponCode: mid.Coupon_Code, channel: '
 const midRow = S.Participants[Math.floor(N / 2) + 1];
 ok(midRow[PH.indexOf('Coupon_Status')] === 'REDEEMED' && midRow[PH.indexOf('Customer_ID')] === mid.Customer_ID, 'the right row was updated');
 ok(S.Participants.length === N + 3, 'no stray rows written');
+if (GH) {
+  const gNew = timed('guestRoll (new)', () => call('guestRoll', { player: gKey(N) }));
+  ok(gNew.ok && !gNew.existing && S.Guest_Rolls[N + 1][0] === 'GR-' + pad(N + 1, 6), 'new guest roll at 20k rolls');
+  const gOld = timed('guestRoll (repeat)', () => call('guestRoll', { player: gKey(N / 2) }));
+  ok(gOld.existing && gOld.roll.offer === 30, 'repeat guest roll finds the middle row');
+  const cl = timed('claimReward', () => call('claimReward', { player: gKey(N / 2), name: 'Scale Claim', cc: '91', phone: '98989 34343', city: 'Pune', pincode: '411001' }));
+  ok(cl.ok && cl.result.offer === 30 && S.Participants[N + 3][PH.indexOf('Game_ID')] === 'GR-' + pad(N / 2 + 1, 6), 'claim at 20k rows uses the right roll');
+}
 
 /* ---------- report ---------- */
 const total = timings.reduce((s, [, ms]) => s + ms, 0);

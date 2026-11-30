@@ -12,7 +12,7 @@ import { installErrorReporting } from './lib/errors.js';
 import { motionSupported, motionNeedsPermission, motionPermission, requestMotion, shakeDetector } from './lib/motion.js';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const SESSION_KEY = 'mk_ldd_session', REF_KEY = 'mk_ldd_ref', THEME_KEY = 'mk_theme';
+const SESSION_KEY = 'mk_ldd_session', REF_KEY = 'mk_ldd_ref', PLAYER_KEY = 'mk_ldd_player', ROLL_KEY = 'mk_ldd_roll', THEME_KEY = 'mk_theme';
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
@@ -30,7 +30,22 @@ const DEFAULT_CONFIG = {
 };
 const OFFERS = { 2: 20, 3: 22, 4: 24, 5: 26, 6: 28, 7: 30, 8: 33, 9: 36, 10: 40, 11: 45, 12: 50 };
 
-const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: '', result: null, claim: null, game: null, fun: false, stageMod: null, ref: '' };
+const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: '', result: null, claim: null, game: null, fun: false, stageMod: null, ref: '',
+  player: store.get(PLAYER_KEY), // secret random key of this device's unclaimed roll
+  pending: null,                 // rolled but not claimed: { dice, total, offer, jackpot } only. The coupon does not exist yet
+  guest: false,                  // the play view is showing a guest game (not S.result)
+  playFirst: undefined           // false = older backend without guestRoll: ask for details first
+};
+try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && OFFERS[p.total] === p.offer && p.dice[0] + p.dice[1] === p.total) S.pending = p; } catch (e) { /* none saved */ }
+/** The claimed reward on screen, if any. */
+const reward = () => (S.guest ? null : S.result);
+/** Saved before the first request, so a retry or refresh gets the same roll. */
+function playerKey() {
+  if (!S.player) { S.player = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join(''); store.set(PLAYER_KEY, S.player); }
+  return S.player;
+}
+function clearRoll() { S.pending = null; S.player = null; store.del(PLAYER_KEY); store.del(ROLL_KEY); }
+const sourceTag = () => new URLSearchParams(location.search).get('src') || (S.ref ? 'referral' : '');
 installErrorReporting('customer', () => S.session);
 
 /* ================================================================ theme */
@@ -58,16 +73,16 @@ let current = null;
 function go(name, { scroll = true } = {}) {
   views.forEach((v) => { v.hidden = v.dataset.view !== name; });
   current = name;
-  if (name === 'welcome') film.show(); else film.leave();
+  if (name === 'welcome') { film.show(); demo.show(); } else { film.leave(); demo.leave(); }
   if (name !== 'play') disposeGame();
   if (scroll) window.scrollTo(0, 0);
   document.title = { welcome: 'MK Jewels – Lucky Double Dice', register: 'Your details · MK Jewels', play: 'Your roll · MK Jewels', online: 'Shop online · MK Jewels', store: 'Book a store visit · MK Jewels' }[name] || document.title;
 }
 
-function makeStage(host, mode) {
+function makeStage(host, mode, opts = {}) {
   const M = S.stageMod;
   if (M && M.webglAvailable()) {
-    try { return new M.DiceStage(host, { mode, quality: M.detectQuality(), reducedMotion: reduced }); } catch (e) { /* fall through */ }
+    try { return new M.DiceStage(host, { mode, quality: M.detectQuality(), reducedMotion: reduced, ...opts }); } catch (e) { /* fall through */ }
   }
   return S.Fallback ? new S.Fallback(host) : null;
 }
@@ -146,6 +161,42 @@ const film = (() => {
   };
 })();
 
+/* ---------------------------------------------------------------- dice demo (home screen) */
+// The real tray rolling example results, silently. Local and for show only: it never calls the server.
+const demo = (() => {
+  const frame = $('#demo-frame'), out = $('#demo-readout');
+  const EXAMPLES = [[4, 5], [6, 6], [3, 4], [5, 6], [2, 4], [4, 4]];
+  let stage = null, run = 0, next = 0;
+  const caption = ([a, b]) => { out.innerHTML = `<span>${a} + ${b} = <b>${OFFERS[a + b]}% off</b></span>`; out.classList.add('on'); };
+  async function loop(id) {
+    while (run === id) {
+      const v = EXAMPLES[next++ % EXAMPLES.length];
+      stage.beginAwait('auto');
+      await delay(650); if (run !== id) return;
+      await stage.throw(v, { power: 0.5 }); if (run !== id) return;
+      caption(v);
+      await delay(2600); if (run !== id) return;
+      out.classList.remove('on');
+      stage.reset();
+      await delay(900);
+    }
+  }
+  frame.addEventListener('click', () => $('#btn-play').click());
+  return {
+    show() {
+      if (stage) return;
+      const id = ++run;
+      setTimeout(() => {   // let the home screen and film paint first
+        if (run !== id || current !== 'welcome') return;
+        stage = makeStage($('#stage-demo'), 'game', { interactive: false, quality: 'low' });
+        if (!stage) return;
+        if (reduced) { stage.showResult([6, 6]); caption([6, 6]); } else loop(id);
+      }, 350);
+    },
+    leave() { run++; out.classList.remove('on'); if (stage) { stage.dispose(); stage = null; } }
+  };
+})();
+
 function disposeGame() { if (document.getElementById('howto').open) document.getElementById('howto').close(); if (S.game) { S.game.dispose(); S.game = null; } roll = null; S.rolling = false; S.fun = false; S.funReady = false; funShake = null; shake.stop(); }
 function ensureGame() {
   disposeGame();
@@ -185,14 +236,14 @@ function wireGame(stage) {
   stage.on('throw', () => { sfx.whoosh(); buzz(14, 0); });
   stage.on('settled', () => buzz(22, 0));
   stage.on('grab', () => { sfx.unlockAudio(); buzz(6, 0); setHint('Now swipe up and let go'); });
-  stage.on('pick', () => { if (S.result && !S.fun) { prepareFun(); haptic(6); } });
-  stage.on('swipe', ({ velocity }) => { if (S.result) funRoll('swipe', { velocity }); else startRoll('swipe', { velocity }); });
+  stage.on('pick', () => { if (reward() && !S.fun) { prepareFun(); haptic(6); } });
+  stage.on('swipe', ({ velocity }) => { if (reward()) funRoll('swipe', { velocity }); else startRoll('swipe', { velocity }); });
 }
 
 /* ================================================================ shake to roll */
 const shake = shakeDetector({
-  enabled: () => current === 'play' && !S.rolling && (S.result ? S.funReady && !S.fun : playView.dataset.state === 'ready'),
-  onStart: () => { if (S.result) funRoll('shake'); else startRoll('shake'); },
+  enabled: () => current === 'play' && !S.rolling && (reward() ? S.funReady && !S.fun : playView.dataset.state === 'ready'),
+  onStart: () => { if (reward()) funRoll('shake'); else startRoll('shake'); },
   onMove: (x, y, z) => S.game && S.game.shakeInput(x, y, z),
   onEnd: ({ power }) => releaseShake(power)
 });
@@ -292,26 +343,44 @@ function buildRegistration() {
     let first = null;
     Object.keys(fields).forEach((k) => { const m = fields[k](); setErr(k, m); if (m && !first) first = k; });
     if (first) { const el = $('input, button', fieldEl(first)); if (el) el.focus({ preventScroll: true }); fieldEl(first).scrollIntoView({ behavior: 'smooth', block: 'center' }); haptic(20); return; }
-    // iOS only allows the motion prompt from inside a tap, so ask now (shake to roll on the next screen)
     const phone = validatePhone(sel.value, $('#f-phone').value);
     const btn = $('#btn-register'); setBusy(btn, true, 'Please wait');
     $('#reg-error').textContent = '';
     try {
-      const res = await api('register', {
+      const claiming = !!S.pending;
+      const details = {
         name: $('#f-name').value, cc: phone.cc, phone: phone.national, city: $('#f-city').value, pincode: $('#f-pin').value,
         state: pinMeta.state, country: sel.value === 'IN' ? 'India' : sel.selectedOptions[0].textContent.replace(/\s*\(\+\d+\)$/, ''),
         birthday: dob.value || '', anniversary: ann.value || '', ref: S.ref,
-        source: new URLSearchParams(location.search).get('src') || (S.ref ? 'referral' : '')
-      });
+        source: sourceTag()
+      };
+      // The server issues the coupon and QR only here, for the roll it saved for this device.
+      const res = claiming ? await api('claimReward', { ...details, player: playerKey() }) : await api('register', details);
       S.session = res.session; S.firstName = res.firstName; S.result = res.result || null; store.set(SESSION_KEY, res.session);
+      if (claiming) { clearRoll(); resetRegistration(); }
       haptic(12); sfx.tap();
       enterPlay();
+      if (claiming) {
+        toast('Your coupon is ready');
+        setTimeout(() => $('.reward').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 120);
+      }
     } catch (err) {
-      if (err.code === 'ALREADY_PLAYED' || err.code === 'PHONE') {
+      if (err.code === 'ROLL_USED' || err.code === 'NO_ROLL' || err.code === 'BAD_PLAYER') { clearRoll(); goHome(); toast(err.message, 'error'); }
+      else if (err.code === 'ALREADY_PLAYED' || err.code === 'PHONE') {
         setErr('phone', err.message); fieldEl('phone').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#f-phone').focus({ preventScroll: true }); haptic(20);
       } else { $('#reg-error').textContent = err.message; toast(err.message, 'error'); }
     } finally { setBusy(btn, false); }
   });
+}
+
+/** The details form: after the roll (to claim it), or before it when the backend is older. */
+function openForm() {
+  const p = S.pending;
+  $('#reg-title').textContent = p ? `Claim your ${p.offer}% off` : 'Your details';
+  $('#reg-lede').textContent = p ? 'Fill in your details to get your coupon and QR code.' : 'We need these to issue your coupon.';
+  $('.lbl', $('#btn-register')).textContent = p ? 'Get my coupon' : 'Continue to the dice';
+  if (!p) resetRegistration();
+  go('register'); setTimeout(() => $('#f-name').focus({ preventScroll: true }), 300);
 }
 
 /** Small autocomplete: at most 5 suggestions, only after typing. */
@@ -350,17 +419,19 @@ function setBusy(btn, busy, label) {
 const playView = $('#v-play');
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function enterPlay({ returning = false } = {}) {
+function enterPlay({ returning = false, guest = false } = {}) {
+  S.guest = guest;
+  const won = guest ? S.pending : S.result;
   $('#dice-readout').classList.remove('on');
-  playView.dataset.state = S.result ? 'won' : 'ready';
+  playView.dataset.state = won ? 'won' : 'ready';
   go('play');
   ensureGame();
-  if (S.result) {
-    if (S.game) S.game.showResult(S.result.dice);
-    revealResult(S.result, { animate: false, returning });
+  if (won) {
+    if (S.game) S.game.showResult(won.dice);
+    revealResult(won, { animate: false, returning });
   } else {
     $('#play-eyebrow').textContent = 'The golden tray';
-    $('#play-greeting').textContent = S.firstName ? `Good luck, ${S.firstName}` : 'Your roll';
+    $('#play-greeting').textContent = !guest && S.firstName ? `Good luck, ${S.firstName}` : 'Your roll';
     $('#btn-roll').disabled = false;
     paintPlayHint();
     showHowTo();
@@ -393,7 +464,7 @@ $('#howto-go').addEventListener('click', () => {
 
 let roll = null;
 function startRoll(source, { velocity = null } = {}) {
-  if (S.rolling || S.result || current !== 'play' || !S.game) return false;
+  if (S.rolling || (S.guest ? S.pending : S.result) || current !== 'play' || !S.game) return false;
   S.rolling = true;
   const r = roll = { source, velocity, power: 0.55, released: source !== 'shake', minDone: false, res: null, thrown: false };
   playView.dataset.state = 'rolling';
@@ -402,7 +473,10 @@ function startRoll(source, { velocity = null } = {}) {
   S.game.beginAwait(source === 'shake' ? 'shake' : 'auto');
   setHint(source === 'shake' ? 'Keep shaking…' : 'Rolling…');
   setTimeout(() => { r.minDone = true; tryThrow(r); }, source === 'button' ? (reduced ? 200 : 700) : source === 'swipe' ? 250 : 0);
-  api('roll', { session: S.session })
+  (S.guest ? api('guestRoll', { player: playerKey(), source: sourceTag() }).then((g) => {
+    S.pending = g.roll; store.set(ROLL_KEY, JSON.stringify(g.roll)); paintMyReward();   // keep it even if they leave mid-throw
+    return { result: g.roll };
+  }) : api('roll', { session: S.session }))
     .then((res) => { if (roll !== r) return; r.res = res; tryThrow(r); })
     .catch((err) => { if (roll === r) failRoll(err); });
   return true;
@@ -420,7 +494,7 @@ async function tryThrow(r) {
   if (r !== roll || r.thrown || !r.res || !r.released || !r.minDone) return;
   r.thrown = true;
   const res = r.res;
-  S.result = res.result;
+  if (!S.guest) S.result = res.result;
   if (res.existing) toast('This number has already played. Here is its reward.');
   setHint('');
   await S.game.throw(res.result.dice, { velocity: r.velocity, power: r.power });
@@ -435,8 +509,10 @@ function failRoll(err) {
   S.rolling = false;
   if (S.game) { S.game.cancelAwait(); S.game.setLocked(false); }
   playView.dataset.state = 'ready'; $('#btn-roll').disabled = false; setHint(readyHint());
+  if (S.guest && err.message === 'Unknown action.') { S.playFirst = false; clearRoll(); openForm(); return; }   // older backend
   toast(err.message, 'error');
-  if (err.code === 'NO_SESSION') { store.del(SESSION_KEY); S.session = null; setTimeout(() => { resetRegistration(); go('register'); }, 1200); }
+  if (err.code === 'ROLL_USED' || err.code === 'BAD_PLAYER') { clearRoll(); goHome(); }
+  if (err.code === 'NO_SESSION') { store.del(SESSION_KEY); S.session = null; setTimeout(goHome, 1200); }
 }
 
 /* ================================================================ fun rolls (after the real one) */
@@ -454,7 +530,7 @@ function prepareFun() {
   if (motionSupported() && motionPermission() === 'granted') shake.start();
 }
 async function funRoll(source, { velocity = null } = {}) {
-  if (!S.game || S.fun || !S.result || current !== 'play') return;
+  if (!S.game || S.fun || !reward() || current !== 'play') return;
   if (!S.funReady) { prepareFun(); await delay(reduced ? 100 : 600); }
   S.fun = true; S.funReady = false;
   const btn = $('#btn-fun'); btn.disabled = true;
@@ -478,18 +554,19 @@ async function funRoll(source, { velocity = null } = {}) {
 const inviteLink = (r) => `${PUBLIC_URL}/${r && r.referralCode ? `?ref=${encodeURIComponent(r.referralCode)}` : ''}`;
 
 function revealResult(r, { animate, returning } = {}) {
+  const unclaimed = !r.couponCode;   // a guest roll: no coupon or QR exists until the form is sent
   S.rolling = false;
   shake.stop();
   playView.dataset.state = 'won';
   const done = r.status === 'REDEEMED' || r.status === 'EXPIRED';
   $('#play-eyebrow').textContent = returning ? 'Welcome back' : 'Your result';
-  $('#play-greeting').textContent = returning ? `${r.firstName}, here is your reward` : `Well rolled, ${r.firstName}`;
+  $('#play-greeting').textContent = returning ? `${r.firstName}, here is your reward` : unclaimed ? 'Congratulations' : `Well rolled, ${r.firstName}`;
   $('#r-eyebrow').textContent = `You rolled ${r.dice[0]} and ${r.dice[1]}`;
   $('#r-jackpot').hidden = !r.jackpot;
   $('#dice-readout').innerHTML = `<span>${r.dice[0]} + ${r.dice[1]} = <b>${r.total}</b></span>`;
   requestAnimationFrame(() => $('#dice-readout').classList.add('on'));
-  $('#r-code').textContent = r.couponCode;
-  $('#r-valid').textContent = r.status === 'REDEEMED' ? 'Redeemed' : r.status === 'EXPIRED' ? `Expired on ${prettyDate(r.expiresOn)}` : `Valid until ${prettyDate(r.expiresOn)}`;
+  $('#r-code').textContent = r.couponCode || '—';
+  $('#r-valid').textContent = unclaimed ? '' : r.status === 'REDEEMED' ? 'Redeemed' : r.status === 'EXPIRED' ? `Expired on ${prettyDate(r.expiresOn)}` : `Valid until ${prettyDate(r.expiresOn)}`;
   $('#coupon').classList.toggle('is-done', done);
   $('#r-stamp').hidden = !done; $('#r-stamp').textContent = r.status === 'EXPIRED' ? 'Expired' : 'Redeemed';
   $$('[data-claim]').forEach((b) => { b.disabled = done; });
@@ -507,6 +584,13 @@ function revealResult(r, { animate, returning } = {}) {
   if (S.game) S.game.setLocked(false);
   $('#btn-fun').disabled = false; $('.lbl', $('#btn-fun')).textContent = 'Roll again for fun';
   $('#fun-note').innerHTML = `Just for fun. Your <b>${r.offer}%</b> reward is locked in and won't change.`;
+  $('#claim-box').hidden = !unclaimed;
+  $('#fun').hidden = unclaimed;
+  if (unclaimed) {
+    $('#unlock').hidden = true; $('#revealed').hidden = true;
+    $('#qr-store').replaceChildren(); qrFor = null;   // nothing left over from an earlier player on this device
+    return;
+  }
   paintClaimStatus(r);
   // The coupon code, QR and claim options stay hidden until the coupon has been downloaded once
   showCoupon(returning || done || store.get(revealKey(r)) === '1', false);
@@ -551,6 +635,8 @@ function paintClaimStatus(r) {
 }
 
 function bindResultActions() {
+  $('#btn-claim').addEventListener('click', () => { sfx.tap(); haptic(10); openForm(); });
+  $('#reg-back').addEventListener('click', () => { if (S.pending) enterPlay({ guest: true }); else goHome(); });
   $('#btn-fun').addEventListener('click', () => { sfx.tap(); funRoll('button'); });
   $('#btn-roll').addEventListener('click', () => startRoll('button'));
   $('#btn-copy').addEventListener('click', async () => {
@@ -757,7 +843,7 @@ const SHEETS = {
       <li>The offer applies <b>only to making charges</b>. It does not apply to the metal value, stones, taxes or the full invoice.</li>
       <li>Your discount is set by the official dice result recorded by MK Jewels: totals of 2 → 20%, 3 → 22%, 4 → 24%, 5 → 26%, 6 → 28%, 7 → 30%, 8 → 33%, 9 → 36%, 10 → 40%, 11 → 45%, and 12 (double six) → 50%.</li>
       <li>Every roll wins at least 20%. The 50% reward applies only to a double six.</li>
-      <li>One participation per mobile number per campaign.</li>
+      <li>One participation per mobile number per campaign. The coupon is issued only after you submit your details.</li>
       <li>The coupon is valid until the expiry date shown on it and can be redeemed once, either online or in store.</li>
       <li>MK Jewels staff will verify the registered mobile number and coupon at redemption.</li>
       <li>Store appointments are subject to availability.</li>
@@ -785,15 +871,27 @@ function confirmSheet(title, body, ok) {
 
 /* ================================================================ home, navigation */
 function paintOdds() {
-  if (matchMedia('(min-width: 1024px)').matches) $('#odds-box').open = true;
+  if (matchMedia('(min-width: 1024px)').matches) { $('#odds-box').open = true; $('.welcome-copy').append($('#odds-box')); }   // beside the film and dice
   $('#odds').innerHTML = Object.entries(OFFERS).map(([t, o]) => `<li${t === '12' ? ' class="jack"' : ''}><span>${t === '12' ? '6 + 6' : t} →</span><b>${o}%</b></li>`).join('');
 }
 
-/** "View my reward" on the home screen when this device already has a player. */
+/** Home buttons: claim an unclaimed roll first, then the reward this device already has, then a new game. */
 function paintMyReward() {
-  const b = $('#btn-my-reward');
-  b.hidden = !S.session;
-  b.textContent = S.result ? 'View my reward' : 'Continue my roll';
+  const has = !!(S.session && S.result), b = $('#btn-my-reward');
+  $('.lbl', $('#btn-play')).textContent = S.pending ? `Claim my ${S.pending.offer}% off` : has ? 'View my reward' : 'Play now';
+  b.hidden = !has;
+  b.textContent = S.pending ? 'View my reward' : 'Play with another number';
+}
+/** Straight to the dice. The form comes after the roll (or before it on an older backend). */
+function newGame() { if (S.playFirst === false) openForm(); else enterPlay({ guest: true }); }
+async function openMyReward(btn) {
+  btn.disabled = true;
+  const ok = await restoreSession();
+  btn.disabled = false;
+  if (current !== 'welcome') return;
+  if (ok) enterPlay({ returning: !!S.result });
+  else if (S.session) toast('We could not load your reward. Please try again.', 'error');
+  else newGame();
 }
 
 function goHome() {
@@ -804,12 +902,13 @@ function goHome() {
 
 $('#btn-play').addEventListener('click', () => {
   sfx.tap(); haptic(8);
-  resetRegistration();
-  go('register'); setTimeout(() => $('#f-name').focus({ preventScroll: true }), 300);
+  if (S.pending) enterPlay({ guest: true });
+  else if (S.session) openMyReward($('#btn-play'));   // a reward, or an older registration that has not rolled yet
+  else newGame();
 });
-$('#btn-my-reward').addEventListener('click', async () => {
+$('#btn-my-reward').addEventListener('click', () => {
   sfx.tap(); haptic(8);
-  if (await restoreSession()) enterPlay({ returning: !!S.result });
+  if (S.pending) openMyReward($('#btn-my-reward')); else newGame();
 });
 $$('[data-home]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); goHome(); }));
 $$('[data-back]').forEach((b) => b.addEventListener('click', () => { history.pushState({}, '', location.pathname); if (S.session) { restoreSession().then((ok) => (ok ? enterPlay({ returning: true }) : goHome())); } else goHome(); }));
@@ -861,7 +960,11 @@ async function boot() {
   readReferral();
   buildRegistration();
   bindResultActions();
-  api('config').then((r) => { S.config = { ...DEFAULT_CONFIG, ...r.config }; }).catch(() => {});
+  api('config').then((r) => {
+    S.config = { ...DEFAULT_CONFIG, ...r.config };
+    S.playFirst = !!r.config.playFirst;
+    if (!S.playFirst && S.guest && current === 'play' && !S.rolling && !S.pending) openForm();
+  }).catch(() => {});
   progress(35);
   try { S.stageMod = await import('./dice/stage.js'); } catch (e) { S.stageMod = null; }
   try { S.Fallback = (await import('./dice/fallback.js')).FallbackStage; } catch (e) { /* */ }

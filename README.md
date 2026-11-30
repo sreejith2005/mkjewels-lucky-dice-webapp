@@ -16,7 +16,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
 2. Open **Extensions → Apps Script**. Delete the sample code, then paste in all of `backend/Code.gs`. Save.
 3. Review the `CONFIG` block at the top of the file. The settings are campaign dates, coupon validity (default 30 days), branches, store time slots, slot capacity and closed weekdays.
 4. In the editor, choose the function **`setup`** and click **Run**. Approve the permissions prompt (it only uses this Sheet).
-   This creates these tabs: `Dashboard`, `Participants`, `Online_Claims`, `Store_Visits`, `Redemptions`, `Staff`, `Audit_Log`.
+   This creates these tabs: `Dashboard`, `Participants`, `Guest_Rolls`, `Online_Claims`, `Store_Visits`, `Redemptions`, `Staff`, `Audit_Log`.
 5. Open the **Staff** tab. It contains `ADMIN01` with a random PIN. The whole team can share this one login: keep its Branch as `ALL`, set a long numeric PIN (8+ digits), and enter each salesperson's name when redeeming. If you prefer separate logins, add one row per person:
    `Staff_ID | Name | PIN | Role | Branch | Active`
    Branch is one of `BANDRA, ANDHERI, ZAVERI, CGROAD, SINDHUBHAVAN`, or `ALL`. Set Active to `NO` to revoke access immediately.
@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-1","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-2","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -37,7 +37,7 @@ Use this once, after testing and just before going live, to wipe the test data.
 1. In Apps Script, open **Project Settings → Script Properties → Add script property**. Name it `CONFIRM_RESET` and set the value to `YES`. Save.
 2. In the editor, choose the function **`resetForLaunch`** and click **Run**.
 
-It deletes every data row (the header rows stay) in `Participants`, `Online_Claims`, `Store_Visits`, `Redemptions` and `Audit_Log`, and resets the ID counters, so the first player is `MKC-100001` and the first coupon ends in `000001`. Afterwards `Audit_Log` contains a single `RESET_FOR_LAUNCH` row.
+It deletes every data row (the header rows stay) in `Participants`, `Guest_Rolls`, `Online_Claims`, `Store_Visits`, `Redemptions` and `Audit_Log`, and resets the ID counters, so the first player is `MKC-100001` and the first coupon ends in `000001`. Afterwards `Audit_Log` contains a single `RESET_FOR_LAUNCH` row.
 It **keeps the `Staff` tab** and **never touches the `SECRET` property**, so staff logins keep working.
 It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFIRM_RESET` when it finishes (even if it failed). To run it again, you must set the property again.
 
@@ -48,7 +48,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 209 backend checks + 27 checks at 20,000 participants + physics planner checks
+npm test                  # 239 backend checks + 30 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -92,7 +92,7 @@ Then:
 
 ## 3. How it works
 
-**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays with sound, or from the first tap if the browser blocks sound before that; muting it is remembered; it stops when they move on) → registration (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → 3D dice → reward, coupon code and two QR codes → online enquiry *or* store booking.
+**Customer journey:** invitation link → welcome (the *Jiyo Saj Ke* campaign film plays with sound, or from the first tap if the browser blocks sound before that; muting it is remembered; it stops when they move on), with a live dice demo and **Play now** on the same screen → 3D dice, with no form → their discount → **Avail this discount** → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
 
 **Discount table** (server-side; the browser can't influence it):
 
@@ -107,7 +107,9 @@ Then:
 **QR codes:** each reward gets two different 32-character random tokens, one for *Online Claim* and one for *Store Visit*. Only SHA-256 hashes are stored in the sheet, and the QR codes contain no personal data. They are identical on every refresh, and the Store QR always points to the latest appointment, even after rescheduling.
 
 **Security rules enforced on the server:**
-- One roll per mobile number per campaign. A returning number sees its original reward.
+- **No coupon or QR without the form.** Before the form, the server sends only the dice and discount. The coupon and QR codes don't exist until `claimReward` accepts the details, and it uses the saved dice, not values from the browser.
+- One coupon per roll and one per mobile number per campaign. A number that already has a coupon can't claim another, and its coupon is never shown to someone else.
+- The same device always gets the same unclaimed roll. Limit: clearing browser data or using private mode allows a new roll, but each mobile number still gets only one coupon.
 - One redemption per coupon, across online and in-store.
 - Scanning a QR never marks anything. Only an authenticated staff tap does.
 - Staff sessions are signed and expire after 12 hours, and deactivating a staff row revokes access at once.
@@ -115,6 +117,7 @@ Then:
 - Text that looks like a formula or HTML is neutralised before it reaches the Sheet.
 
 **Sheet tabs for your team:**
+- `Guest_Rolls` has every roll made before the form (`UNCLAIMED` or `CLAIMED`). It's created automatically. Run `setup` once to add these totals to `Dashboard`; it doesn't delete customer data.
 - `Online_Claims` and `Store_Visits` have **Assigned_To** and **Follow_Up_Notes** columns for the online salesperson and the store team.
 - `Dashboard` updates live: registrations, games, jackpots, enquiries, bookings, visits, redemptions, sales, discount given, and discount distribution.
 

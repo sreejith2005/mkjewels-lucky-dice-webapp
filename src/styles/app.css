@@ -27,21 +27,29 @@ main { position: relative; z-index: 2; }
 .brand-logo.sm { width: 60px; }
 
 /* ---------- welcome ---------- */
-.welcome { max-width: 1160px; margin: 0 auto; display: grid; gap: 18px; }
-.welcome-copy { text-align: center; display: grid; justify-items: center; gap: 12px; }
+/* One screen, no scrolling: film, headline, dice demo (takes the space left over), Play now */
+#v-welcome { padding-top: 12px; }
+.welcome { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; grid-template-rows: auto auto minmax(0, 1fr);
+  height: calc(100vh - 84px - env(safe-area-inset-top, 0px)); height: calc(100svh - 84px - env(safe-area-inset-top, 0px)); min-height: 430px; }
+.welcome-copy { text-align: center; display: grid; justify-items: center; gap: 6px; }
+.welcome-game { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; min-height: 0; min-width: 0; }
+.stage-frame.demo { max-width: none; height: 100%; min-height: 0; border-radius: 18px; cursor: pointer; }
+.stage-frame.demo canvas { pointer-events: none; }
+.demo-tag { position: absolute; left: 12px; top: 10px; z-index: 3; font-size: 12.5px; color: #cdbb94; pointer-events: none; }
+.stage-frame.demo .dice-readout { bottom: 10px; }
 .invite { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); font-size: 15px; color: var(--heading); }
 .invite .icon { color: var(--accent); width: 18px; height: 18px; }
-.hero-title { font-size: clamp(32px, 8.6vw, 64px); line-height: 1.08; max-width: 15ch; }
-.hero-title em { display: inline; }
+.hero-title { font-size: clamp(22px, 6.5vw, 40px); line-height: 1.1; }
+.hero-title em { display: inline; white-space: nowrap; }
 .campaign { display: inline-flex; align-items: center; gap: 12px; margin: 0; }
 .campaign .script { font: 400 30px/1 'Great Vibes', cursive; color: var(--accent); letter-spacing: 0; }
 .campaign .sep { width: 1px; height: 22px; background: var(--line-strong); }
 .campaign .eyebrow { margin: 0; }
 .welcome-copy .lede { max-width: 32ch; }
-.cta-row { display: grid; gap: 10px; width: 100%; max-width: 380px; margin-top: 6px; }
+.cta-row { display: grid; gap: 4px; width: 100%; max-width: 380px; margin: 0 auto; }
 /* campaign film: muted autoplay, sound on request, paused whenever the home screen is left */
 .welcome-film { order: -1; display: grid; justify-items: center; }
-.film { position: relative; margin: 0; width: 100%; max-width: 720px; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; background: #0b0807 url('/film/poster.jpg') center / cover; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .28); }
+.film { position: relative; margin: 0; width: min(100%, 53vh); width: min(100%, 53svh); max-width: 720px; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; background: #0b0807 url('/film/poster.jpg') center / cover; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .28); }
 .film video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
 .film-sound { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 11px; border-radius: 999px; border: 1px solid rgba(212, 180, 119, .55); background: rgba(10, 7, 6, .72); color: #f4e3bd; font: 500 14px/1 var(--sans); cursor: pointer; }
 .film-sound .icon { width: 18px; height: 18px; }
@@ -52,7 +60,7 @@ main { position: relative; z-index: 2; }
 .stage-host { position: absolute; inset: 0; }
 .stage-host canvas { display: block; width: 100% !important; height: 100% !important; }
 
-.odds { max-width: 640px; margin: 28px auto 0; width: 100%; text-align: center; }
+.odds { max-width: 640px; margin: 14px auto 0; width: 100%; text-align: center; }
 .odds-title { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 6px; font-size: 14px; color: var(--muted); cursor: pointer; list-style: none; }
 .odds-title::-webkit-details-marker { display: none; }
 .odds-title .icon { width: 16px; height: 16px; transform: rotate(90deg); transition: transform .2s; }
@@ -63,6 +71,8 @@ main { position: relative; z-index: 2; }
 .odds-list b { font-weight: 600; color: var(--text); }
 .odds-list li.jack { border-color: var(--line-strong); }
 .odds-list li.jack b { color: var(--accent); }
+
+@media (max-height: 640px) { .campaign { display: none; } }
 
 /* ---------- registration ---------- */
 .form { display: grid; gap: 20px; padding: 24px 18px; }
@@ -115,6 +125,7 @@ main { position: relative; z-index: 2; }
 .revealed { display: grid; gap: 22px; }
 .coupon-qr { display: grid; justify-items: center; gap: 8px; padding-top: 4px; }
 .coupon-qr .qr { max-width: 190px; }
+.reward { scroll-margin-top: 76px; }
 .coupon { scroll-margin-top: 76px; position: relative; border-radius: 20px; padding: 20px; background: var(--surface); border: 1.5px solid var(--line-strong); box-shadow: var(--shadow); overflow: hidden; display: grid; gap: 14px; }
 .coupon-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .coupon-label { margin: 0 0 6px; font-size: 13.5px; color: var(--muted); }
@@ -244,12 +255,21 @@ main { position: relative; z-index: 2; }
   .date-pop { position: absolute; left: 0; top: 100%; width: max(100%, 330px); }
 }
 @media (min-width: 1024px) {
-  .welcome { max-width: 1440px; grid-template-columns: minmax(0, .62fr) minmax(0, 1.38fr); align-items: center; gap: 48px; min-height: calc(100dvh - 170px); }
-  .welcome-film { order: 0; }
-  .film { max-width: none; border-radius: 24px; }
+  /* text on the left; film with the dice demo and Play now under it on the right */
+  .welcome { --film: min(60vw, calc((100svh - 100px) * .98)); max-width: 1440px; grid-template: "copy film" auto "copy game" minmax(0, 1fr) / minmax(0, 1fr) var(--film);
+    column-gap: 48px; row-gap: 14px; height: calc(100svh - 92px); min-height: 520px; }
+  .welcome-copy { grid-area: copy; align-self: center; }
+  .welcome-film { grid-area: film; order: 0; }
+  .welcome-game { grid-area: game; }
+  .stage-frame.demo .dice-readout { left: auto; right: 18px; bottom: 18px; }
+  .welcome-copy { grid-row: 1 / -1; }
+  .welcome-copy .odds { margin: 10px 0 0; max-width: 400px; text-align: left; }
+  .welcome-copy .odds-title { padding: 0; }
+  .welcome-copy .odds-list { justify-content: flex-start; }
+  .film { width: 100%; max-width: none; border-radius: 22px; }
   .wordmark { font-size: 21px; }
-  .welcome-copy { text-align: left; justify-items: start; }
-  .hero-title { font-size: clamp(48px, 4.4vw, 66px); }
+  .welcome-copy { text-align: left; justify-items: start; gap: 14px; }
+  .hero-title { font-size: clamp(40px, 4.2vw, 64px); max-width: 12ch; }
   .play-stage { max-width: 1120px; }
   .stage-frame.game { height: min(76vh, 760px); max-height: none; }
   #v-play[data-state='won'] { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 44px; max-width: 1360px; margin: 0 auto; }

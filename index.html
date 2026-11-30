@@ -69,10 +69,7 @@
           <p class="invite" id="invite" hidden><svg class="icon"><use href="#i-users"/></svg><span></span></p>
           <p class="campaign"><span class="script">Jiyo Saj Ke</span><span class="sep" aria-hidden="true"></span><span class="eyebrow">Lucky Double Dice</span></p>
           <h1 class="display hero-title">Win up to <em>50% off</em> making charges</h1>
-          <div class="cta-row">
-            <button class="btn btn-gold btn-lg" id="btn-play" type="button">Play now</button>
-            <button class="btn btn-ghost" id="btn-my-reward" type="button" hidden>View my reward</button>
-          </div>
+          
         </div>
         <div class="welcome-film">
           <figure class="film" id="film">
@@ -80,6 +77,17 @@
             <button class="film-play" id="film-play" type="button" aria-label="Play the film" hidden><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
             <button class="film-sound" id="film-sound" type="button" aria-pressed="false"><svg class="icon"><use href="#i-mute"/></svg><span>Tap for sound</span></button>
           </figure>
+        </div>
+        <div class="welcome-game">
+          <div class="stage-frame demo" id="demo-frame">
+            <div class="stage-host" id="stage-demo" aria-hidden="true"></div>
+            <span class="demo-tag">Example roll</span>
+            <div class="dice-readout" id="demo-readout" aria-hidden="true"></div>
+          </div>
+          <div class="cta-row">
+            <button class="btn btn-gold btn-lg" id="btn-play" type="button"><span class="lbl">Play now</span></button>
+            <button class="btn btn-quiet" id="btn-my-reward" type="button" hidden>View my reward</button>
+          </div>
         </div>
       </div>
       <details class="odds" id="odds-box">
@@ -91,9 +99,9 @@
     <!-- REGISTER -->
     <section class="view" id="v-register" data-view="register" hidden>
       <div class="narrow">
-        <button class="btn btn-quiet back" type="button" data-home><svg class="icon"><use href="#i-back"/></svg>Home</button>
-        <h2 class="display section-title">Your details</h2>
-        <p class="lede small">We need these to issue your coupon.</p>
+        <button class="btn btn-quiet back" id="reg-back" type="button"><svg class="icon"><use href="#i-back"/></svg>Back</button>
+        <h2 class="display section-title" id="reg-title">Your details</h2>
+        <p class="lede small" id="reg-lede">We need these to issue your coupon.</p>
         <form class="card form" id="reg-form" novalidate autocomplete="on">
           <div class="field" data-f="name">
             <label for="f-name">Full name</label>
@@ -171,6 +179,11 @@
           <p class="jackpot" id="r-jackpot" hidden>Double six</p>
           <p class="offer"><span id="r-offer">20</span><span class="pct">%</span></p>
           <p class="offer-sub">off making charges</p>
+        </div>
+
+        <div class="unlock" id="claim-box" hidden>
+          <button class="btn btn-gold btn-lg btn-block" id="btn-claim" type="button"><span class="lbl">Avail this discount</span></button>
+          <p class="hint">Fill in a short form to get your coupon and QR code.</p>
         </div>
 
         <div class="unlock" id="unlock">

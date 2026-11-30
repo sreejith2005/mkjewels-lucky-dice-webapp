@@ -4,8 +4,8 @@ Instructions for any AI coding agent (or developer) working in this repo. Read t
 
 ## What this is
 This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond jewellery, est. 1999, Mumbai | Ahmedabad).
-- A customer opens the site (or a friend's invite link `?ref=CODE`) and registers. The home page is always reachable; each mobile number can play only once.
-- They roll two realistic 3D gold dice and win 20–50% off **making charges**.
+- A customer opens the site (or a friend's invite link `?ref=CODE`) and **plays straight away, with no form**: they roll two realistic 3D gold dice and win 20–50% off **making charges**.
+- To avail the discount they fill in the form. **Only then does the server create the coupon and QR codes.** Each mobile number gets one coupon.
 - They claim the reward with one of two QR codes: **Online Claim** (enquiry) or **Store Visit** (appointment).
 - Staff scan the QR, mark the visit and redeem the coupon **once**.
 - All data lives in a Google Sheet.
@@ -14,7 +14,7 @@ This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond j
 ```bash
 npm install
 npm run dev            # http://localhost:5173 — PREVIEW MODE (no backend needed, see below)
-npm test               # backend business rules (209 checks) + 20,000-participant scale test (27 checks, prints timings) + physics planner. Must pass.
+npm test               # backend business rules (239 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
 npm run build          # production build → dist/ (needs VITE_API_URL in .env; fails on Vercel production without it)
 npm run preview        # serve dist/
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, Permissions-Policy, caching) applied locally
@@ -55,21 +55,25 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 | `dev/stage.html` | Dice sandbox: `?mode=idle\|result\|roll`, plus `window.runCombos()` and `window.readFaces()`. |
 
 ### API actions (`Code.gs` → `ACTIONS`)
-- **Public:** `config`, `register`, `restore`, `roll`, `resolve`, `submitOnline`, `availability`, `bookStore`, `cancelStore`, `referrer`, `logClientError` (writes `CLIENT_ERROR` to `Audit_Log`; rate-limited to 5 per session/page id per 10 min and 300 in total per 10 min; message trimmed to 300 characters).
+- **Public:** `config`, `guestRoll` (`{player}` → dice and discount only), `claimReward` (`{player, ...details}` → session + full reward), `register` (form-first flow, kept for older pages), `restore`, `roll`, `resolve`, `submitOnline`, `availability`, `bookStore`, `cancelStore`, `referrer`, `logClientError` (writes `CLIENT_ERROR` to `Audit_Log`; rate-limited to 5 per session/page id per 10 min and 300 in total per 10 min; message trimmed to 300 characters).
 - **Staff** (need `staffToken`): `staffLogin`, `staffLookup`, `staffVisit`, `staffRedeem`.
 - **Response shape:** `{ok:true, ...}` or `{ok:false, error, code}`. User-facing errors come from `fail_(message, CODE)`; the frontend shows `message` and branches on `code` (`NO_SESSION`, `BAD_TOKEN`, `WRONG_QR`, `SLOT_FULL`, `REDEEMED`, `EXPIRED`, `STAFF_AUTH`, `RATE_LIMIT`, …).
 
 ## Non-negotiable invariants (tests enforce most — do not weaken them)
 1. **Results are decided on the server only.** `secureDie_()` uses a crypto-secure UUID with rejection sampling. The browser never chooses or sends dice values or discounts.
 2. **Offer table:** `CONFIG.OFFER_TABLE` = 2:20, 3:22, 4:24, 5:26, 6:28, 7:30, 8:33, 9:36, 10:40, 11:45, 12:50. 50% only for 6+6. The discount applies to **making charges only**. If the table ever changes, update it in all of these places: `Code.gs`, `tests/backend.test.mjs` (`expected`), `SHEETS.terms` in `src/main.js`, `README.md`, and the `offers` list in `buildDashboard_()`.
-3. **One roll per normalised mobile (cc+number) per campaign.** `register` with a number that has already rolled fails with `ALREADY_PLAYED` (and never reveals that coupon). A registered-but-not-rolled number may register again. A repeat `roll` on the same session returns the existing result.
-10. **Referrals:** every player has a derived `Referral_Code` (`referralCode_()`); `register` with `ref` links the new player (`Referred_By_*` columns) unless it is their own number or an unknown code. The Dashboard lists top referrers.
-4. **One redemption per coupon**, across ONLINE and STORE. All writes run inside `withLock_()`.
-5. **Scanning never mutates state.** Only `staffVisit` / `staffRedeem` by an authenticated staff member do.
-6. **QR tokens** = `HMAC(secret, 'qr|KIND|coupon')[:32]`, deterministic and never stored. Only the SHA-256 is stored (`*_Token_Hash`). QR codes contain no personal data. The Store QR must keep working after a reschedule (same appointment row; `Reschedule_Count++`).
-7. **The dice must visibly land on the server result.** `stage.throwTo(values)` plans a validated physics trajectory, then sets each die's `inner.quaternion` (a cube symmetry) so the physically-up face shows the target. Never snap or rotate dice after landing. Run `tests/dice_faces.py` after touching `physics.js` or `stage.js`. Face layout: `FACE_VALUES = [3,4,1,6,2,5]` for +x, −x, +y, −y, +z, −z (opposites sum to 7).
-8. **No secrets in frontend code.** The HMAC secret lives in Script Properties (`SECRET`, auto-created).
-9. **Never show success before the backend confirms.**
+3. **No coupon or QR without the form.** `guestRoll` saves the dice in `Guest_Rolls` and may return only `{dice, total, offer, jackpot}`: never a coupon code, QR token, session or ID. `claimReward` validates the full form, then issues the coupon under the lock using the **saved** dice. Anything the browser sends for dice or offer is ignored. Hiding buttons is never the protection.
+   - One roll per device key (random, in `localStorage` `mk_ldd_player`; only its hash is stored). Repeats return the same roll, so retries are safe.
+   - One coupon per roll: `Participants.Game_ID` = `Roll_ID` is the source of truth. A retry with the same number returns the same coupon; another number gets `ROLL_USED`.
+   - Known limit: clearing browser data or using private mode gives a new device key, so a new unclaimed roll. One coupon per mobile number still holds.
+4. **One coupon per normalised mobile (cc+number) per campaign.** `claimReward` and `register` with a number that has already rolled fails with `ALREADY_PLAYED` (and never reveals that coupon). A registered-but-not-rolled number may register again. A repeat `roll` on the same session returns the existing result.
+11. **Referrals:** every player has a derived `Referral_Code` (`referralCode_()`); `claimReward` (or `register`) with `ref` links the new player (`Referred_By_*` columns) unless it is their own number or an unknown code. The Dashboard lists top referrers.
+5. **One redemption per coupon**, across ONLINE and STORE. All writes run inside `withLock_()`.
+6. **Scanning never mutates state.** Only `staffVisit` / `staffRedeem` by an authenticated staff member do.
+7. **QR tokens** = `HMAC(secret, 'qr|KIND|coupon')[:32]`, deterministic and never stored. Only the SHA-256 is stored (`*_Token_Hash`). QR codes contain no personal data. The Store QR must keep working after a reschedule (same appointment row; `Reschedule_Count++`).
+8. **The dice must visibly land on the server result.** `stage.throwTo(values)` plans a validated physics trajectory, then sets each die's `inner.quaternion` (a cube symmetry) so the physically-up face shows the target. Never snap or rotate dice after landing. Run `tests/dice_faces.py` after touching `physics.js` or `stage.js`. Face layout: `FACE_VALUES = [3,4,1,6,2,5]` for +x, −x, +y, −y, +z, −z (opposites sum to 7).
+9. **No secrets in frontend code.** The HMAC secret lives in Script Properties (`SECRET`, auto-created).
+10. **Never show success before the backend confirms.**
 
 ## Changing the backend (`Code.gs`)
 - **Bump `VERSION`** (top of `Code.gs`, format `YYYY.MM.DD-n`) with every backend change. The health check (GET the web-app URL) shows which version is live.
@@ -79,9 +83,9 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
   - Range: `getRange(r,c,nr,nc)` → `getValues`/`getValue`/`setValues`/`clearContent`/`getRow`/`getColumn`/format no-ops, and `createTextFinder(text)` → `matchCase`, `matchEntireCell`, `findAll()` (ranges with `getRow()`), `findNext()`. Like Sheets, the finder is case-insensitive and matches substrings unless told otherwise.
   - `LockService`, `PropertiesService` (`getProperty`, `setProperty`, `deleteProperty`, `getKeys`), `CacheService`
   - `Utilities.getUuid`, `computeDigest`, `computeHmacSha256Signature`, `base64EncodeWebSafe/DecodeWebSafe`, `newBlob`
-- **Scale (20k+ rows): never read a whole data sheet on a request path.** Look rows up with `findRows_(def, col, value)` / `findBy_` / `participantById_` / `participantByCoupon_` / `inCampaign_`. These run a `TextFinder` (exact cell, case-sensitive) on one column, then read only the matched rows. Searchable columns: `Normalized_Mobile`, `Customer_ID`, `Coupon_Code`, `Referral_Code`, `*_Token_Hash`, `Appointment_ID`. Use `readTable_()` only for the small `Staff` sheet and for admin jobs run by hand (`setup`, `backfillReferralCodes_`). When a scan is unavoidable (slot capacity), `readColumns_()` reads just the columns needed. Headers are cached per execution (`headersOf_`).
+- **Scale (20k+ rows): never read a whole data sheet on a request path.** Look rows up with `findRows_(def, col, value)` / `findBy_` / `participantById_` / `participantByCoupon_` / `inCampaign_`. These run a `TextFinder` (exact cell, case-sensitive) on one column, then read only the matched rows. Searchable columns: `Normalized_Mobile`, `Customer_ID`, `Coupon_Code`, `Referral_Code`, `*_Token_Hash`, `Game_ID`, `Appointment_ID`, and `Player_Hash` in `Guest_Rolls`. Use `readTable_()` only for the small `Staff` sheet and for admin jobs run by hand (`setup`, `backfillReferralCodes_`). When a scan is unavoidable (slot capacity), `readColumns_()` reads just the columns needed. Headers are cached per execution (`headersOf_`).
 - **Locking pattern:** do validation and read-only checks (and fail fast) **outside** `withLock_`, then **re-read and re-check inside** the lock before writing. Build response extras (`buildResult_`, `staffRecord_`) after the lock is released.
-- **`resetForLaunch()`** (run by hand) clears the data rows in Participants, Online_Claims, Store_Visits, Redemptions and Audit_Log, and deletes the `SEQ_*` counters. It never touches `Staff` or `SECRET`. It refuses to run unless Script Property `CONFIRM_RESET` = `YES`, and always deletes that property. Keep these guarantees (the tests enforce them).
+- **`resetForLaunch()`** (run by hand) clears the data rows in Participants, Guest_Rolls, Online_Claims, Store_Visits, Redemptions and Audit_Log, and deletes the `SEQ_*` counters. It never touches `Staff` or `SECRET`. It refuses to run unless Script Property `CONFIRM_RESET` = `YES`, and always deletes that property. Keep these guarantees (the tests enforce them).
 - **Dates and times:** IST via `istParts_()`, `todayStr_()`, `nowStr_()`. Do not use `Utilities.formatDate` (not emulated) or the local timezone.
 - **Cell storage:** all writes go through `writeRow_`/`appendRow_` → `cell_()`, which prefixes `'` to values starting with a digit, `+`, `-`, `=` or `@`, so Sheets never converts phones, IDs or dates. Rows are read as strings keyed by header name via `readTable_()`.
 - **Free text:** pass it through `cleanText_()` to neutralise formulas and HTML. Validate choices with `oneOf_` / `cleanList_` against `CONFIG` lists.
@@ -107,21 +111,24 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
   - Check with `npm run preview:vercel` and watch for `securitypolicyviolation` and console errors.
 - **Caching:** `/assets/*` and `/film/*` are cached for a year as immutable; `index.html` and `staff.html` (`/staff`) are `no-cache`. **Files in `public/film/` are not content-hashed, so give a replaced film a new file name.**
 - **Error reporting:** keep `installErrorReporting` in `main.js` / `staff.js`. It only runs in production builds with `VITE_API_URL`.
-- **Performance:** no `backdrop-filter`, `mix-blend-mode` overlays, animated blur, or infinite decorative animations. Don't animate the stage size (it rebuilds the tray).
+- **Performance:** no `backdrop-filter`, `mix-blend-mode` overlays, animated blur, or infinite decorative animations (the home dice demo is the one exception). Don't animate the stage size (it rebuilds the tray).
 - **Mobile first:**
   - Test at 360–430 px width first, then ≥1024 px.
   - Touch targets ≥ 42 px. Inputs at 16 px font (prevents iOS zoom).
   - Respect `prefers-reduced-motion`.
   - Must work in the WhatsApp/Instagram in-app browsers (no popups on load, no reliance on `localStorage` succeeding — wrap it in try/catch like `store` in `main.js`).
 - **Audio:** only after a user gesture (`unlockAudio` on the first pointerdown). Keep sounds synthesised in `audio.js`; don't add audio files.
-- **Coupon reveal:** after the roll only the % and a "Download my coupon" button show. Tapping it downloads `couponPng(r, storeQrUrl)` (code + Store QR) and only then reveals the coupon card, the claim options and sharing. Revealed state is remembered per coupon (`mk_ldd_revealed_<code>`); returning players see it open.
+- **Unclaimed roll:** kept in `S.pending` (`mk_ldd_roll`), never in `S.result`. `S.guest` is true while the play view shows a guest game; use `reward()` there, not `S.result`. The won screen shows only the % and "Avail this discount" (`#claim-box`), which opens the form. Fun rolls are hidden until it's claimed. Home then shows "Claim my X% off". A device with a reward shows "View my reward" and "Play with another number".
+- **Older backend:** if `config` has no `playFirst` (or `guestRoll` is unknown), the site uses the form-first flow, so it still works until Apps Script is updated.
+- **Coupon reveal:** after the form, only the % and a "Download my coupon" button show. Tapping it downloads `couponPng(r, storeQrUrl)` (code + Store QR) and only then reveals the coupon card, the claim options and sharing. Revealed state is remembered per coupon (`mk_ldd_revealed_<code>`); returning players see it open.
 - **Throw feel:** dice rest on the felt; when held they lift to ~1.2 units and are thrown down (landing in ~0.15 s). All feel parameters live in `TUNE` in `physics.js` (G −28). The planner re-plans throws with less than `minRoll` (1.6 s) of tumbling on the felt or more than `maxBounce` (0.2 s) of hopping, and rejects anything over 3.4 s. Playback runs at 0.92× and the last 0.6 s at 0.72×. Result: ~2 s of rolling on the tray.
 - **Sounds:** impacts are short modal "knocks" (`knock()` in `audio.js`): dry resin clacks die-to-die, muffled toks on velvet, firmer knocks off rails. Soft felt contacts (≥0.45) are recorded so the tumble patters. No bell-like ringing on impacts.
 - **Fun rolls:** after the real roll, "Roll again for fun" (or touching the settled tray, then swipe/shake) rolls random values locally. It never calls the server and never changes `S.result` or the coupon; the readout says "Fun roll" and the note says the reward stays the same.
 - **Campaign film (Jiyo Saj Ke):** home screen only, `#film-video` (`public/film/jiyo-saj-ke-720.mp4`, `-1080.mp4` for large screens, `poster.jpg`). Autoplay loop with **sound on by default**. If the browser blocks sound before a gesture, it plays silently and turns sound on at the first tap anywhere on the home page (a scroll does not count). **No entry or "tap to enter" screen (by request).** Muting the film is remembered (`mk_film_sound` = `off`), and the top-bar sound button (`mk_sound`) mutes it too. It pauses when the tab is hidden. No autoplay on Save-Data/2G or reduced motion. `go()` pauses and re-mutes it whenever the home screen is left, so it never plays over the dice. The 665 MB ProRes master (`public/brand/FILM 1.mov`) is git-ignored; re-encode with ffmpeg (H.264 CRF 24–25, AAC, `+faststart`) if the film changes.
 - **Top bar:** text wordmark "MK JEWELS" only (no image logo).
 - **Theme default:** light (white & gold) unless the visitor chose dark (`mk_theme`).
-- **Home screen:** film, campaign line, one-line headline, Play now; the discount table is a collapsed `<details>` (open by default on desktop). Keep it this lean.
+- **Home screen:** film, headline, live dice demo **below the film**, and Play now under it must **all fit on one screen without scrolling**, on phones (from 360×560) and desktop. The demo takes the leftover height. On desktop the text is on the left, with the discount table (moved into `.welcome-copy`).
+- **Dice demo (`demo` in `main.js`):** a watch-only `DiceStage` (`interactive: false`, low quality) that loops fixed example rolls, always labelled "Example roll". It is silent, never calls the server, and is disposed when leaving home. With reduced motion it's a still. Tapping it does the same as the main button below it. On phones the discount table is a collapsed `<details>` below the first screen. Keep it this lean.
 - **How-to-roll popup:** `#howto` opens every time the play view is entered before a roll (shake + hold-and-throw on phones; drag-and-throw on desktop). Its "Let's roll" tap is where iOS motion permission is requested.
 - **Haptics:** go through `haptic()` / `hapticPattern()` only.
 
