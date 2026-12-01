@@ -101,7 +101,7 @@ Then:
 
 ## 3. How it works
 
-**Home slideshow:** the pictures are `public/brand/1.jpeg`, `2.jpeg` and `3.jpeg` (3:4 portraits). To change how long each one stays on screen, edit `seconds` in `src/slideshow.config.js` (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. The same file sets each picture's transition (`silk`, `facets`, `dust` or `fade`), description and glints.
+**Home slideshow:** the pictures are the files named `1`, `2` and `3` in `public/brand` (3:4 portraits). To replace one, delete the old file, add the new one with the same name (`.jpg`, `.jpeg`, `.png`, `.webp` or `.avif`) and push. The build fails if a picture is missing or two files have the same name. To change how long each one stays on screen, edit `seconds` in `src/slideshow.config.js` (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. The same file sets each picture's transition (`silk`, `facets`, `dust` or `fade`), description and glints.
 
 **Customer journey:** invitation link → welcome (a slideshow of three campaign posters), with a live dice demo and **Play now** on the same screen → 3D dice, with no form → their discount → **Avail this discount** → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
 

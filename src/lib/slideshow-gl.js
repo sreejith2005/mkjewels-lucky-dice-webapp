@@ -3,7 +3,7 @@
  * While a picture is held: a slow camera drift, one sweep of light over its gold, and small glints on its jewels.
  * Between pictures: 'silk' (folds drawn across), 'facets' (cut-diamond refraction) or 'dust' (gold dust on the wind).
  */
-const MAX_SPARKLES = 5, MAX_WIDTH = 1200;
+const MAX_SPARKLES = 5, MAX_WIDTH = 1200, MAX_PICTURE = 1536;
 const KINDS = { fade: 0, silk: 1, facets: 2, dust: 3 };
 
 const VERT = `attribute vec2 p; varying vec2 uv; void main(){ uv = vec2(p.x, -p.y) * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
@@ -137,6 +137,21 @@ void main(){
 
 const UNIFORMS = ['A', 'B', 'kind', 'P', 'time', 'camA', 'camB', 'sweep', 'origin', 'glintA', 'glintB'];
 
+/**
+ * The picture as a 3:4 texture. Other shapes are trimmed around the centre, like `object-fit: cover` on the <img>
+ * underneath, and very large pictures are made smaller, because phones can't use them as textures.
+ */
+function fit(img) {
+  const w = img.naturalWidth, h = img.naturalHeight, cw = Math.min(w, h * 0.75), ch = cw / 0.75;
+  if (w <= MAX_PICTURE && Math.abs(w - cw) < 1 && Math.abs(h - ch) < 1) return img;
+  const c = document.createElement('canvas');
+  c.width = Math.min(MAX_PICTURE, Math.round(cw)); c.height = Math.round(c.width / 0.75);
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, c.width, c.height);
+  return c;
+}
+
 /** Returns null when WebGL is unavailable. Throws if the shader doesn't compile. */
 export function createRenderer(canvas, slides) {
   const opts = { alpha: false, antialias: false, depth: false, stencil: false };
@@ -174,7 +189,7 @@ export function createRenderer(canvas, slides) {
     upload(i, img) {
       const t = gl.createTexture();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fit(img));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);

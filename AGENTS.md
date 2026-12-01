@@ -43,7 +43,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 1. **Only the server decides results.** `secureDie_()` uses a secure UUID with rejection sampling. The browser never chooses dice or discounts, and the server ignores any it sends.
 2. **Discount table** (`CONFIG.OFFER_TABLE`): 2→20, 3→21, 4→23, 5→24, 6→25, 7→27, 8→29, 9→31, 10→33, 11→37, 12→40. Only a double six gives 40%. It applies to **making charges only**.
    - **A new table applies only to new rolls.** Saved rolls and issued coupons keep their discount. `claimReward` uses the roll's saved `Offer_Percent` and never recalculates it. The site must not check a saved roll against `OFFERS`.
-   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; poster 1 (`public/brand/1.jpeg`, which needs new artwork) and its `alt` in `src/slideshow.config.js`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
+   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; poster 1 (`public/brand/1`, which needs new artwork) and its `alt` in `src/slideshow.config.js`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
 3. **No coupon or QR without the form.** The server enforces this; hiding buttons is never the protection.
    - `guestRoll` saves the dice in `Guest_Rolls` and returns only `{dice, total, offer, jackpot}` plus `existing`. It never returns a coupon code, token, session or ID.
    - `claimReward` checks the whole form, then issues the coupon under the lock for the **saved** roll.
@@ -91,7 +91,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 | `src/styles/` | `base.css` (design tokens, shared parts), `app.css` (customer app, also loaded by the staff portal), `staff.css` (staff portal). **`staff.js` loads `app.css` too, so check for class name clashes.** |
 | `src/slideshow.config.js` | **Home slideshow: pictures, seconds per picture and transitions. Change timings only here.** |
 | `src/lib/slideshow.js`, `slideshow-gl.js` | Home slideshow: loading, timing and controls, and its WebGL effects (one hand-written shader, no library). |
-| `public/brand/` | Official logo (**never redraw or recolour the logo file**) and the slideshow pictures (`1.jpeg`, `2.jpeg`, `3.jpeg`). |
+| `public/brand/` | Official logo (**never redraw or recolour the logo file**) and the slideshow pictures (named `1`, `2` and `3`, any image type). |
 | `tests/` | `backend` (business rules), `scale` (20,000 participants) and `physics`. |
 | `vercel.json`, `vite.config.js`, `dev/` | Security headers and caching, build checks, and a local server that uses the Vercel headers. |
 
@@ -163,7 +163,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Transitions:** each one takes its idea from the picture it introduces: `silk` (folds of cloth), `facets` (a cut diamond, opening from the picture's first sparkle) and `dust` (gold dust). Keep them gold and warm, never rainbow or neon. Between transitions, use only the slow zoom, one sweep of light and small glints, so the text stays easy to read and skin isn't washed out.
 - **Fallback:** the `<img>`s under the canvas always crossfade. Customers see this with reduced motion, without WebGL, after a lost WebGL context, or on slow devices (two transitions in a row under 20 fps). Keep it working.
 - **Controls:** a pause button (needed for accessibility), progress bars (tap to jump), swipe, and press and hold to pause. It stops when the customer leaves home or the tab is hidden. It has its own small WebGL context, created once per visit and separate from the dice.
-- **To replace a picture:** use a 3:4 image and update its `alt` and `sparkles`. Any discounts shown must match `CONFIG.OFFER_TABLE`. These files keep the same names, so don't give them a long cache. The large original files in `public/brand/` are git-ignored, so don't commit them.
+- **To replace a picture:** delete the old file and add the new one with the same name (`1`, `2` or `3`) as a `.jpg`, `.jpeg`, `.png`, `.webp` or `.avif`, then push. `virtual:posters` (`vite.config.js`) finds it, and **the build fails if a poster is missing or has two files**. Use a 3:4 image, because other shapes are trimmed. If the content or layout changed, update its `alt` and `sparkles`. Any discounts shown must match `CONFIG.OFFER_TABLE`. The file names can stay the same, so don't give them a long cache. The large original files in `public/brand/` are git-ignored, so don't commit them.
 
 ### Keep it fast
 These fixed long freezes and slow screens. Don't undo them.
@@ -224,7 +224,7 @@ These fixed long freezes and slow screens. Don't undo them.
 7. Use simple language with the client: what changed, what they need to do, how to check it, and what wasn't tested. If they can't see a change, **check every state a customer could be in, at scaled laptop sizes too, on the live site** before blaming their browser cache.
 
 ## 9. Waiting on the client (ask before building)
-- Corrected artwork for poster 2, which says "Vaild" instead of "Valid" (`public/brand/2.jpeg`).
+- Corrected artwork for poster 2, which says "Vaild" instead of "Valid" (poster `2` in `public/brand`).
 - Final Terms & Conditions. `SHEETS.terms` is only a draft. Suggest saying that earlier rolls and coupons keep their original discount.
 - OTP checks for mobile numbers (provider not chosen). To limit repeat rolls, the OTP must come **before** the roll, not only at the form.
 - WhatsApp message templates, and CRM or Jewel OS sync.
