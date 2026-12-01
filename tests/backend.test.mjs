@@ -174,6 +174,23 @@ ok(call('submitOnline', { token: R.onlineToken, interests: ['Rings'], method: 'W
 ok(call('bookStore', { token: R.storeToken, branchId: 'BANDRA', date: tomorrow, time: '11:00' }).code === 'REDEEMED', 'redeemed coupon cannot book again');
 ok(sheet('Redemptions').length === 2, 'single redemption row');
 
+section('Enquiry and booking lookups are skipped only when there is nothing to find');
+const lkS = call('register', { ...base, phone: '9000000077', name: 'Lookup Guest' }).session, lkR = call('roll', { session: lkS }).result;
+const lkRow = () => sheet('Participants').find((r) => r[H.indexOf('Coupon_Code')] === lkR.couponCode);
+ok(lkR.onlineClaim === null && lkR.appointment === null, 'new coupon: no enquiry or booking');
+call('submitOnline', { token: lkR.onlineToken, interests: ['Rings'], method: 'WhatsApp', date: today, time: '10:00 – 12:00' });
+call('bookStore', { token: lkR.storeToken, branchId: 'ZAVERI', date: tomorrow, time: '11:00' });
+const lk1 = call('restore', { session: lkS }).result;
+ok(lk1.onlineClaim.method === 'WhatsApp' && lk1.appointment.branchId === 'ZAVERI', 'after an enquiry and a booking, both show');
+ok(call('resolve', { token: lkR.onlineToken }).onlineClaim.method === 'WhatsApp' && call('resolve', { token: lkR.storeToken }).appointment.branchId === 'ZAVERI', 'both QR links show them too');
+call('cancelStore', { token: lkR.storeToken });
+ok(call('restore', { session: lkS }).result.appointment.status === 'CANCELLED', 'a cancelled booking still shows as cancelled');
+lkRow()[H.indexOf('Online_Claim_Status')] = ''; lkRow()[H.indexOf('Store_Visit_Status')] = '';
+ok(call('restore', { session: lkS }).result.onlineClaim && call('restore', { session: lkS }).result.appointment, 'a blank status is looked up');
+lkRow()[H.indexOf('Online_Claim_Status')] = 'NOT_CLAIMED';   // the first attempt saved the enquiry but not the status
+call('submitOnline', { token: lkR.onlineToken, interests: ['Rings'], method: 'Phone call', date: today, time: '10:00 – 12:00' });
+ok(lkRow()[H.indexOf('Online_Claim_Status')] === 'ONLINE_CLAIMED' && call('restore', { session: lkS }).result.onlineClaim.method === 'Phone call', 'sending it again repairs a half-saved enquiry');
+
 section('Staff scan redeems at once');
 const sc = others[3], sid = (c) => 's' + c.repeat(31);
 const pRow = (code) => sheet('Participants').find((r) => r[H.indexOf('Coupon_Code')] === code);
@@ -258,6 +275,9 @@ ok(c2.ok && c2.existing && c2.result.couponCode === c1.result.couponCode && PP()
 const stolen = call('claimReward', { ...form, phone: '9811100002', player: key('a') });
 ok(stolen.code === 'ROLL_USED' && !stolen.result && PP().length === rowsAfter, 'a claimed roll cannot be used for another number');
 ok(call('guestRoll', { player: key('a') }).code === 'ROLL_USED', 'a claimed device key cannot be rolled again');
+GR()[1][GR()[0].indexOf('Status')] = 'UNCLAIMED';
+ok(call('claimReward', { ...form, player: key('a') }).result.couponCode === c1.result.couponCode && PP().length === rowsAfter, 'half-finished claim: a retry with the same number returns the same coupon');
+GR()[1][GR()[0].indexOf('Status')] = 'CLAIMED';
 GR()[1][GR()[0].indexOf('Status')] = 'UNCLAIMED';   // simulate a crash after the customer row was written
 ok(call('claimReward', { ...form, phone: '9811100003', player: key('a') }).code === 'ROLL_USED' && PP().length === rowsAfter, 'half-finished claim: still only one coupon per roll');
 call('guestRoll', { player: key('b') });

@@ -1,7 +1,7 @@
 @import './base.css';
 
 /* ---------- loader ---------- */
-#loader { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 22px; background: var(--bg); transition: opacity .45s var(--ease), visibility .45s; }
+#loader { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 22px; background: var(--bg); transition: opacity .25s var(--ease), visibility .25s; }
 #loader.done { opacity: 0; visibility: hidden; }
 .ld-logo { width: 60px; height: auto; }
 .ld-bar { width: 120px; height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
@@ -44,7 +44,7 @@ main { position: relative; z-index: 2; }
 .campaign { margin: 0; }
 .campaign .eyebrow { margin: 0; }
 .welcome-copy .lede { max-width: 32ch; }
-.cta-row { display: grid; gap: 4px; width: 100%; max-width: 380px; margin: 0 auto; }
+.cta-row { display: grid; gap: 8px; width: 100%; max-width: 380px; margin: 0 auto; }
 /* campaign film: muted autoplay, sound on request, paused whenever the home screen is left */
 .welcome-film { order: -1; display: grid; justify-items: center; }
 .film { position: relative; margin: 0; width: min(100%, 53vh); width: min(100%, 53svh); max-width: 720px; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; background: #0b0807 url('/film/poster.jpg') center / cover; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .28); }

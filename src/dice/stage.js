@@ -20,11 +20,15 @@ const PIPS = {
 };
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler();
 
+let webgl = null;
 export function webglAvailable() {
+  if (webgl !== null) return webgl;
   try {
-    const c = document.createElement('canvas');
-    return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl')));
-  } catch (e) { return false; }
+    const gl = window.WebGL2RenderingContext && document.createElement('canvas').getContext('webgl2');
+    webgl = !!gl;
+    if (gl) { const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); }   // give the test context back
+  } catch (e) { webgl = false; }
+  return webgl;
 }
 
 export function detectQuality() {
@@ -77,14 +81,14 @@ function studioEnvironment(renderer) {
 }
 
 /** Six gold die faces. The "1" is a large engraved pip carrying the MK monogram. */
-function dieMaterials(size, env, logo) {
+function dieMaterial(value, size, env, logo) {
   const r = (v) => (v === 1 ? 0.2 : 0.082) * size;
   const pits = (v) => PIPS[v].map(([x, y]) => [x * size, y * size, r(v)]);
   const logoIn = (g, x, y, rad, img) => {
     const lh = rad * 1.25, lw = lh * img.width / img.height;
     g.drawImage(img, x - lw / 2, y - lh / 2 - rad * 0.05, lw, lh);
   };
-  return FACE_VALUES.map((value) => {
+  {
     const map = canvasTex(size, (g, s) => {
       const lg = g.createLinearGradient(0, 0, s, s);
       lg.addColorStop(0, '#f8e6b8'); lg.addColorStop(0.5, '#ebcd8a'); lg.addColorStop(1, '#d4ad62');
@@ -124,14 +128,24 @@ function dieMaterials(size, env, logo) {
       color: 0xffffff, map, bumpMap: bump, bumpScale: 2.4, metalness: 1, roughness: 1, metalnessMap: rm, roughnessMap: rm,
       clearcoat: 0.7, clearcoatRoughness: 0.08, envMap: env, envMapIntensity: 1.35
     });
-  });
+  }
 }
 
-/** Plum velvet with a centred gold-foil MK logo and inlay. */
+/** A small noise tile, repeated as a pattern: far cheaper than filling millions of pixels one by one. */
+function noiseTile(paint) {
+  const s = 256, c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d'), img = g.createImageData(s, s), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { paint(d, i); d[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Plum velvet with a centred gold-foil MK logo and inlay. The colour map is sharpest; the relief maps need less. */
 function velvetTextures(w, d, logo, hi) {
-  const L = hi ? 2048 : 1280, W = Math.round(w >= d ? L : L * w / d), H = Math.round(w >= d ? L * d / w : L);
-  const px = W / w;                                   // pixels per world unit
-  const foil = (g, colour) => {
+  const dims = (L) => [Math.round(w >= d ? L : L * w / d), Math.round(w >= d ? L * d / w : L)];
+  const [W, H] = dims(hi ? 2048 : 1280), [rW, rH] = dims(hi ? 1024 : 768);
+  const foil = (g, colour, W, H) => {
+    const px = W / w;                                 // pixels per world unit
     const inset = 0.32 * px;
     g.strokeStyle = colour; g.lineWidth = Math.max(2, 0.03 * px);
     g.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
@@ -145,26 +159,22 @@ function velvetTextures(w, d, logo, hi) {
     g.restore();
   };
   const map = canvasTex(W, (g) => {
-    g.fillStyle = '#2a0b1d'; g.fillRect(0, 0, W, H);
-    const img = g.getImageData(0, 0, W, H), dd = img.data;
-    for (let i = 0; i < dd.length; i += 4) { const n = (Math.random() - 0.5) * 14; dd[i] += n; dd[i + 1] += n * 0.6; dd[i + 2] += n * 0.8; }
-    g.putImageData(img, 0, 0);
+    const tile = noiseTile((p, i) => { const n = (Math.random() - 0.5) * 14; p[i] = 42 + n; p[i + 1] = 11 + n * 0.6; p[i + 2] = 29 + n * 0.8; });   // #2a0b1d
+    g.fillStyle = g.createPattern(tile, 'repeat'); g.fillRect(0, 0, W, H);
     const vg = g.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.1, W / 2, H / 2, Math.max(W, H) * 0.7);
     vg.addColorStop(0, 'rgba(90,30,62,0.18)'); vg.addColorStop(1, 'rgba(6,0,3,0.62)');
     g.fillStyle = vg; g.fillRect(0, 0, W, H);
-    g.globalAlpha = 0.62; foil(g, '#d9b26a'); g.globalAlpha = 1;
+    g.globalAlpha = 0.62; foil(g, '#d9b26a', W, H); g.globalAlpha = 1;
   }, true, H);
-  const bump = canvasTex(W, (g) => {
-    g.fillStyle = '#808080'; g.fillRect(0, 0, W, H);
-    const img = g.getImageData(0, 0, W, H), dd = img.data;
-    for (let i = 0; i < dd.length; i += 4) { const c = 128 + (Math.random() - 0.5) * 60 | 0; dd[i] = dd[i + 1] = dd[i + 2] = c; }
-    g.putImageData(img, 0, 0);
-    foil(g, '#5a5a5a');                                // foil is pressed into the pile
-  }, false, H);
-  const rm = canvasTex(W, (g) => {
-    g.fillStyle = 'rgb(0, 245, 0)'; g.fillRect(0, 0, W, H);
-    foil(g, 'rgb(0, 80, 255)');                        // foil is metallic and smoother
-  }, false, H);
+  const bump = canvasTex(rW, (g) => {
+    const tile = noiseTile((p, i) => { p[i] = p[i + 1] = p[i + 2] = 128 + (Math.random() - 0.5) * 60 | 0; });
+    g.fillStyle = g.createPattern(tile, 'repeat'); g.fillRect(0, 0, rW, rH);
+    foil(g, '#5a5a5a', rW, rH);                        // foil is pressed into the pile
+  }, false, rH);
+  const rm = canvasTex(rW, (g) => {
+    g.fillStyle = 'rgb(0, 245, 0)'; g.fillRect(0, 0, rW, rH);
+    foil(g, 'rgb(0, 80, 255)', rW, rH);                // foil is metallic and smoother
+  }, false, rH);
   return { map, bump, rm };
 }
 
@@ -179,11 +189,102 @@ const blobTex = () => canvasTex(128, (g, s) => {
   g.fillStyle = gr; g.fillRect(0, 0, s, s);
 });
 
+/* ------------------------------------------------------------------ shared core */
+/**
+ * Everything expensive is made once per visit and reused by every stage (home demo, play): the WebGL context,
+ * reflections, die faces, materials (so their compiled shaders stay alive) and the painted felt.
+ * A stage only adds its own small scene, so moving between screens doesn't freeze. One stage is live at a time.
+ */
+const DIE_TEX = 512;   // dice are ~60–200 px on screen
+let core = null, coreP = null;
+let maxRatio = 2;      // lowered by adaptQuality() on slow devices and remembered for the visit
+const breathe = () => new Promise((r) => setTimeout(r, 0));
+const logoImg = new Image();
+const logoDone = new Promise((r) => { logoImg.onload = logoImg.onerror = r; });
+logoImg.src = '/brand/mk-logo.png';
+const logoIfReady = () => (logoImg.complete && logoImg.naturalWidth ? logoImg : null);
+
+function* buildCore() {
+  const low = detectQuality() === 'low';
+  const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  r.toneMapping = THREE.NeutralToneMapping;   // keeps gold yellow, not bronze
+  r.toneMappingExposure = 0.9;
+  r.shadowMap.enabled = true; r.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  r.domElement.className = 'dice-canvas';
+  r.domElement.setAttribute('role', 'img');
+  yield;
+  const c = { renderer: r, low, owner: null, felts: new Map(), logo: logoIfReady(), dice: [] };
+  c.env = studioEnvironment(r);
+  yield;
+  for (const v of FACE_VALUES) {
+    const m = dieMaterial(v, DIE_TEX, c.env, c.logo);
+    c.dice.push(m);
+    yield;
+    [m.map, m.bumpMap, m.roughnessMap].forEach((t) => r.initTexture(t));
+    yield;
+  }
+  c.dieGeo = new RoundedBoxGeometry(1, 1, 1, low ? 4 : 6, 0.12);
+  // low-end phones skip the sheen: it is worked out for every pixel of the tray
+  c.floor = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 1, bumpScale: 0.8, sheen: low ? 0 : 1, sheenRoughness: 0.55, sheenColor: new THREE.Color('#7a2f58'), envMapIntensity: 0.7 });
+  c.ground = new THREE.MeshStandardMaterial({ color: '#0b0609', roughness: 0.9 });
+  c.gold = new THREE.MeshPhysicalMaterial({ color: '#e9cd8f', metalness: 1, roughness: 0.16, clearcoat: 0.8, clearcoatRoughness: 0.06, envMap: c.env, envMapIntensity: 1.6 });
+  c.lip = new THREE.MeshPhysicalMaterial({ color: '#f3dba6', metalness: 1, roughness: 0.1, envMap: c.env, envMapIntensity: 1.8 });
+  const blob = blobTex();
+  c.blobs = [0, 1].map(() => new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, opacity: 0.7 }));
+  c.dust = new THREE.PointsMaterial({ map: glowTex(), size: 0.11, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.75, sizeAttenuation: true });
+  // If the phone drops the WebGL context (e.g. after a long time in the background), three.js restores
+  // everything except the generated reflections.
+  r.domElement.addEventListener('webglcontextrestored', () => {
+    c.env = studioEnvironment(r);
+    [...c.dice, c.gold, c.lip].forEach((m) => { m.envMap = c.env; m.needsUpdate = true; });
+    if (c.owner) { c.owner.scene.environment = c.env; c.owner.wake(); }
+  });
+  return c;
+}
+function coreNow() {
+  if (!core) { const g = buildCore(); let s = g.next(); while (!s.done) s = g.next(); core = s.value; watchLogo(); }
+  return core;
+}
+/** The logo is normally ready first. If it arrives late, repaint the faces and felt once. */
+function watchLogo() {
+  if (core.logo) return;
+  logoDone.then(() => {
+    if (!(core.logo = logoIfReady())) return;
+    const old = core.dice;
+    core.dice = FACE_VALUES.map((v) => dieMaterial(v, DIE_TEX, core.env, core.logo));
+    const felts = [...core.felts.values()]; core.felts.clear();
+    const s = core.owner;
+    if (s) { s.dice.forEach((d) => { d.material = core.dice; }); s.paintFelt(); s.wake(); }
+    old.forEach((m) => { [m.map, m.bumpMap, m.roughnessMap].forEach((t) => t.dispose()); m.dispose(); });
+    felts.forEach((t) => Object.values(t).forEach((x) => x.dispose()));
+  });
+}
+function feltFor(c, w, d) {
+  const key = `${w}x${d}`;
+  if (!c.felts.has(key)) c.felts.set(key, velvetTextures(w, d, c.logo, !c.low));   // trayFor() has only two shapes
+  return c.felts.get(key);
+}
+/** Get the 3D ready in the background, in small steps, so the page stays responsive. */
+export function preload() {
+  return (coreP ||= (async () => {
+    if (!webglAvailable()) return;
+    warmPlanner();
+    await Promise.race([logoDone, new Promise((r) => setTimeout(r, 1500))]);
+    const g = buildCore();
+    for (let s = g.next(); ; s = g.next()) {
+      if (core) return;   // a stage needed it sooner
+      if (s.done) { core = s.value; break; }
+      await breathe();
+    }
+    watchLogo();
+  })());
+}
+
 /* ------------------------------------------------------------------ planner (Web Worker) */
 let worker = null, workerFailed = false, seq = 0;
 const pending = new Map();
-function planAsync(tray, hand, velocity, power) {
-  const local = () => planThrow(tray, hand, velocity, { power });
+function warmPlanner() {
   if (!worker && !workerFailed) {
     try {
       worker = new Worker(new URL('./physics.worker.js', import.meta.url), { type: 'module' });
@@ -191,6 +292,10 @@ function planAsync(tray, hand, velocity, power) {
       worker.onerror = () => { workerFailed = true; worker = null; pending.forEach((p) => { clearTimeout(p.timer); p.resolve(p.local()); }); pending.clear(); };
     } catch (e) { workerFailed = true; }
   }
+}
+function planAsync(tray, hand, velocity, power) {
+  const local = () => planThrow(tray, hand, velocity, { power });
+  warmPlanner();
   if (!worker) return new Promise((r) => setTimeout(() => r(local()), 0));
   return new Promise((resolve) => {
     const id = ++seq;
@@ -202,11 +307,14 @@ function planAsync(tray, hand, velocity, power) {
 
 /* ------------------------------------------------------------------ stage */
 export class DiceStage {
-  constructor(host, { mode = 'game', interactive = true, quality = 'high', reducedMotion = false, logoUrl = '/brand/mk-logo.png' } = {}) {
-    this.el = host; this.mode = mode; this.reduced = reducedMotion; this.low = quality === 'low';
+  constructor(host, { mode = 'game', interactive = true, quality = 'high', reducedMotion = false, dust = true } = {}) {
+    const c = this.core = coreNow();
+    if (c.owner) c.owner.dispose();   // one live stage at a time
+    c.owner = this;
+    this.el = host; this.mode = mode; this.reduced = reducedMotion; this.low = quality === 'low'; this.hasDust = dust;
     this.listeners = {};
     this.state = 'idle';
-    this.time = 0; this.shake = 0; this.frameTimes = []; this.degraded = false; this.visible = true;
+    this.time = 0; this.shake = 0; this.frameTimes = []; this.skipFrames = 20; this.visible = true; this.wakeUntil = 2; this.lastDraw = 0;
     this.handPos = [new THREE.Vector3(), new THREE.Vector3()];
     this.handSpin = [new THREE.Vector3(0.6, 0.9, 0.3), new THREE.Vector3(-0.7, 0.5, 0.8)];
     this.shakeOffset = new THREE.Vector3(); this.shakeTarget = new THREE.Vector3();
@@ -220,23 +328,16 @@ export class DiceStage {
     const tray = mode === 'showcase' ? { w: 8, d: 5 } : trayFor(w, h);
     this.trayW = tray.w; this.trayD = tray.d;
 
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: mode === 'showcase', powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(devicePixelRatio || 1, this.low ? 1.5 : 2));
+    const r = this.renderer = c.renderer;
+    r.setPixelRatio(this.ratio());
     r.setSize(w, h);
-    r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = mode === 'game' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;   // neutral keeps gold yellow, not bronze
-    r.toneMappingExposure = mode === 'showcase' ? 0.95 : 0.9;
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     const cv = r.domElement;
-    cv.className = 'dice-canvas';
     cv.style.touchAction = mode === 'game' && interactive ? 'none' : 'pan-y';
-    cv.setAttribute('role', 'img');
     cv.setAttribute('aria-label', mode === 'game' ? 'Golden dice tray. Swipe the dice up to throw them.' : 'Two golden dice');
     host.appendChild(cv);
 
     const scene = this.scene = new THREE.Scene();
-    const env = this.env = studioEnvironment(r);
-    scene.environment = env;
+    scene.environment = c.env;
     if (mode === 'game') scene.background = new THREE.Color('#0a0508');
     this.camera = new THREE.PerspectiveCamera(mode === 'showcase' ? 30 : 36, w / h, 0.1, 100);
 
@@ -252,23 +353,26 @@ export class DiceStage {
     this.fitCamera(w, h);
     this.buildTray();
     this.buildDice();
-    if (logoUrl) {
-      // brand the felt and the "1" faces once the logo is ready
-      const img = new Image();
-      img.onload = () => { if (!this.disposed) this.applyBrand(img); };
-      img.src = logoUrl;
-    }
     this.buildParticles();
     this.resetHand(true);
     this.dice.forEach((d, i) => d.position.copy(this.handPos[i]));
     if (mode === 'game' && interactive) this.bindPointer();   // the home-screen demo is watch-only
 
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
-    this.io = new IntersectionObserver((e) => { this.visible = e[0].isIntersecting; }, { threshold: 0 }); this.io.observe(host);
+    this.io = new IntersectionObserver((e) => { this.visible = e[0].isIntersecting; if (this.visible) this.wake(); }, { threshold: 0 }); this.io.observe(host);
+    // Compile shaders in the background the first time, then start drawing (later stages reuse them).
+    this.ready = false;
+    const start = () => { if (!this.ready) { this.ready = true; this.wake(); } };
+    try { r.compileAsync(scene, this.camera).then(start, start); } catch (e) { start(); }
+    setTimeout(start, 2500);
     this.last = performance.now();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
+
+  ratio() { return Math.min(devicePixelRatio || 1, this.low ? 1.5 : 2, maxRatio); }
+  /** Draw at full speed until the scene has been still for a moment. */
+  wake(seconds = 1.6) { this.wakeUntil = Math.max(this.wakeUntil, this.time + seconds); }
 
   on(ev, fn) { (this.listeners[ev] ||= []).push(fn); return this; }
   emit(ev, data) { (this.listeners[ev] || []).forEach((fn) => fn(data)); }
@@ -298,49 +402,36 @@ export class DiceStage {
       pad.rotation.x = -Math.PI / 2; pad.receiveShadow = true; this.scene.add(pad);
       return;
     }
-    const floorMat = this.floorMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 1, bumpScale: 0.8, sheen: 1, sheenRoughness: 0.55, sheenColor: new THREE.Color('#7a2f58'), envMapIntensity: 0.7 });
-    this.paintFelt(null);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(this.trayW, this.trayD), floorMat);
+    this.paintFelt();
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(this.trayW, this.trayD), this.core.floor);
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.scene.add(floor);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: '#0b0609', roughness: 0.9 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), this.core.ground);
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; this.scene.add(ground);
-    const gold = new THREE.MeshPhysicalMaterial({ color: '#e9cd8f', metalness: 1, roughness: 0.16, clearcoat: 0.8, clearcoatRoughness: 0.06, envMap: this.env, envMapIntensity: 1.6 });
+    const gold = this.core.gold;
     const seg = this.low ? 3 : 5;
     const H = 0.46, T = 0.36;
     const rail = (len, dep, x, z) => { const m = new THREE.Mesh(new RoundedBoxGeometry(len, H, dep, seg, 0.14), gold); m.position.set(x, H / 2, z); m.castShadow = true; m.receiveShadow = true; this.scene.add(m); };
     rail(this.trayW + T * 2, T, 0, this.trayD / 2 + T / 2); rail(this.trayW + T * 2, T, 0, -this.trayD / 2 - T / 2);
     rail(T, this.trayD, this.trayW / 2 + T / 2, 0); rail(T, this.trayD, -this.trayW / 2 - T / 2, 0);
     // a slim polished lip where the velvet meets the rail
-    const lipMat = new THREE.MeshPhysicalMaterial({ color: '#f3dba6', metalness: 1, roughness: 0.1, envMap: this.env, envMapIntensity: 1.8 });
+    const lipMat = this.core.lip;
     const lip = (len, dep, x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.03, dep), lipMat); m.position.set(x, 0.015, z); this.scene.add(m); };
     const e = 0.05;
     lip(this.trayW, e, 0, this.trayD / 2 - e / 2); lip(this.trayW, e, 0, -this.trayD / 2 + e / 2);
     lip(e, this.trayD, this.trayW / 2 - e / 2, 0); lip(e, this.trayD, -this.trayW / 2 + e / 2, 0);
   }
 
-  paintFelt(logo) {
-    const m = this.floorMat; if (!m) return;
-    const t = velvetTextures(this.trayW, this.trayD, logo, !this.low);
-    ['map', 'bumpMap', 'roughnessMap', 'metalnessMap'].forEach((k) => { if (m[k] && m[k] !== m.roughnessMap) m[k].dispose(); });
-    m.roughnessMap?.dispose();
-    m.map = t.map; m.bumpMap = t.bump; m.roughnessMap = t.rm; m.metalnessMap = t.rm; m.needsUpdate = true;
-  }
-
-  applyBrand(logo) {
-    this.paintFelt(logo);
-    const mats = dieMaterials(this.low ? 512 : 1024, this.env, logo), old = this.dice[0].material;
-    this.dice.forEach((d) => { d.material = mats; });
-    old.forEach((m) => { Object.values(m).forEach((v) => { if (v && v.isTexture && v !== this.env) v.dispose(); }); m.dispose(); });
+  paintFelt() {
+    if (this.mode === 'showcase') return;
+    const m = this.core.floor, t = feltFor(this.core, this.trayW, this.trayD);
+    m.map = t.map; m.bumpMap = t.bump; m.roughnessMap = t.rm; m.metalnessMap = t.rm;
   }
 
   buildDice() {
-    const size = this.low ? 512 : 1024;
-    const geo = new RoundedBoxGeometry(1, 1, 1, this.low ? 4 : 7, 0.12);
-    const mats = dieMaterials(size, this.env, null);
-    const blob = blobTex();
+    const { dieGeo: geo, dice: mats, blobs } = this.core;
     for (let i = 0; i < 2; i++) {
       const m = new THREE.Mesh(geo, mats); m.castShadow = true; m.receiveShadow = true; this.scene.add(m); this.dice.push(m);
-      const b = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, opacity: 0.7 }));
+      const b = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), blobs[i]);
       b.rotation.x = -Math.PI / 2; b.position.y = 0.012; b.renderOrder = 1; this.scene.add(b); this.blobs.push(b);
     }
   }
@@ -354,7 +445,8 @@ export class DiceStage {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('speed', new THREE.BufferAttribute(speed, 1));
-    this.particles = new THREE.Points(g, new THREE.PointsMaterial({ map: glowTex(), size: 0.11, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.75, sizeAttenuation: true }));
+    this.particles = new THREE.Points(g, this.core.dust);
+    this.particles.visible = this.hasDust && maxRatio > 1;
     this.scene.add(this.particles);
   }
 
@@ -433,7 +525,7 @@ export class DiceStage {
     if (this.state === 'awaiting' && mag > 9 && this.time > (this.nextRattle || 0)) { this.nextRattle = this.time + 0.07 + Math.random() * 0.05; this.emit('rattle', { strength: Math.min(1, mag / 25) }); }
   }
 
-  cancelAwait() { if (this.state === 'awaiting') { this.state = 'idle'; this.resetHand(); } }
+  cancelAwait() { if (this.state === 'awaiting') { this.state = 'idle'; this.resetHand(); this.wake(); } }
 
   /**
    * Throw so that the dice land on values [left die, right die].
@@ -461,11 +553,11 @@ export class DiceStage {
     const face = (v, yaw) => new THREE.Quaternion().setFromUnitVectors(NORMALS[FACE_VALUES.indexOf(v)], UP).premultiply(new THREE.Quaternion().setFromAxisAngle(UP, yaw));
     this.dice[0].position.set(-0.85, 0.5, -0.2); this.dice[0].quaternion.copy(face(values[0], 0.35));
     this.dice[1].position.set(0.85, 0.5, 0.25); this.dice[1].quaternion.copy(face(values[1], -0.5));
-    this.rec = null; this.state = 'settled';
+    this.rec = null; this.state = 'settled'; this.wake();
   }
 
   /** Back to the start for another roll: the dice are gathered up and set down at the front. */
-  reset() { this.rec = null; this.state = 'idle'; this.gatherUntil = this.time + 0.55; this.resetHand(true); }
+  reset() { this.rec = null; this.state = 'idle'; this.gatherUntil = this.time + 0.55; this.resetHand(true); this.wake(2.2); }
 
   /* -------------------------------------------------------------- frame loop */
   loop(now) {
@@ -474,10 +566,18 @@ export class DiceStage {
     const dt = Math.min((now - this.last) / 1000, 0.05); this.last = now;
     if (!this.visible || document.hidden) return;
     this.time += dt;
-    this.adaptQuality(dt);
+    if (!this.ready) return;
+    // Full speed while something moves. Once still: 30 fps if there is dust, otherwise nothing to redraw.
+    if (this.mode === 'showcase' || this.state === 'rolling' || this.state === 'awaiting' || this.dragging || this.time < this.gatherUntil) this.wake();
+    const awake = this.time < this.wakeUntil;
+    if (!awake && (!this.particles.visible || now - this.lastDraw < 31)) return;
+    const step = awake ? dt : Math.min((now - this.lastDraw) / 1000, 0.05);
+    this.lastDraw = now;
+    this.renderer.shadowMap.autoUpdate = awake;   // nothing casting a shadow has moved
+    if (awake) this.adaptQuality(dt); else this.skipFrames = 3;
     if (this.state === 'rolling' && this.rec) this.playback(dt);
     else if (this.state === 'idle' || this.state === 'awaiting' || this.mode === 'showcase') this.animateHand(dt);
-    this.updateBlobs(); this.updateParticles(dt); this.updateCamera(dt);
+    this.updateBlobs(); this.updateParticles(step); this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -578,18 +678,25 @@ export class DiceStage {
     this.particles.material.opacity = 0.55 + Math.sin(this.time * 2) * 0.15;
   }
 
-  /** On slow devices drop to 1× resolution and turn off shadows and dust, once. */
+  /**
+   * On slow devices lower the resolution a step at a time (and drop the dust at the last one). The level is kept
+   * for the visit, so each screen starts smooth. Changing lights or shadows here would recompile every shader
+   * and cause a freeze, so only the resolution changes.
+   */
   adaptQuality(dt) {
-    if (this.degraded) return;
+    if (maxRatio <= 1) return;
+    if (this.skipFrames > 0) { this.skipFrames--; return; }   // ignore the first frames after a start or pause
     this.frameTimes.push(dt);
-    if (this.frameTimes.length < 90) return;
+    if (this.frameTimes.length < 45) return;
     const avg = this.frameTimes.reduce((s, x) => s + x, 0) / this.frameTimes.length;
     this.frameTimes = [];
-    if (avg > 1 / 38) {
-      this.degraded = true;
-      this.renderer.setPixelRatio(1); this.spot.castShadow = false; this.particles.visible = false;
-      this.resize();
-    }
+    if (avg <= 1 / 45) return;
+    const now = this.ratio();
+    maxRatio = now > 1.5 ? 1.5 : now > 1.25 ? 1.25 : 1;
+    if (maxRatio === 1) this.particles.visible = false;
+    this.skipFrames = 10;
+    this.renderer.setPixelRatio(this.ratio());
+    this.resize();
   }
 
   resize() {
@@ -597,21 +704,18 @@ export class DiceStage {
     if (!w || !h) return;
     this.renderer.setSize(w, h);
     this.fitCamera(w, h);
+    this.wake();   // resizing clears the canvas
   }
 
+  /** Frees this stage's own scene. The shared core stays for the next one. */
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.raf); this.ro.disconnect(); this.io.disconnect();
     const cv = this.renderer.domElement;
     if (this.onDown) { cv.removeEventListener('pointerdown', this.onDown); cv.removeEventListener('pointermove', this.onMove); cv.removeEventListener('pointerup', this.onUp); cv.removeEventListener('pointercancel', this.onUp); }
-    this.scene.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      (Array.isArray(o.material) ? o.material : o.material ? [o.material] : []).forEach((m) => { Object.values(m).forEach((v) => { if (v && v.isTexture) v.dispose(); }); m.dispose(); });
-    });
-    this.env.dispose();
-    this.renderer.dispose();
-    if (this.renderer.forceContextLoss) this.renderer.forceContextLoss();
-    cv.remove();
+    this.scene.traverse((o) => { if (o.geometry && o.geometry !== this.core.dieGeo) o.geometry.dispose(); });
+    this.spot.dispose();   // its shadow map
+    if (this.core.owner === this) { this.core.owner = null; cv.remove(); }
   }
 }

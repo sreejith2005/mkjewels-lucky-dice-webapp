@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-1","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-2","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -57,7 +57,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 272 backend checks + 30 checks at 20,000 participants + physics planner checks
+npm test                  # 279 backend checks + 30 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -130,7 +130,7 @@ Table changes apply only to new rolls. Rolls already made, claimed or not, and i
 - Text that looks like a formula or HTML is neutralised before it reaches the Sheet.
 
 **Sheet tabs for your team:**
-- `Guest_Rolls` has every roll made before the form (`UNCLAIMED` or `CLAIMED`). It's created automatically. Run `setup` once to add these totals to `Dashboard`; it doesn't delete customer data.
+- `Guest_Rolls` has a row for each device that opens the dice screen (`UNCLAIMED` or `CLAIMED`). The roll is saved then, so the result is ready sooner. That means `UNCLAIMED` also includes people who opened the screen but didn't roll. It's created automatically. Run `setup` once to add these totals to `Dashboard`; it doesn't delete customer data.
 - `Online_Claims` and `Store_Visits` have **Assigned_To** and **Follow_Up_Notes** columns for the online salesperson and the store team.
 - `Dashboard` updates live: registrations, games, jackpots, enquiries, bookings, visits, redemptions, sales, discount given, and discount distribution. Scanning doesn't ask for visit, branch or invoice details, so new redemptions don't add to the visit, sales or discount-given totals. Branch is filled in only for staff logins tied to one branch.
 

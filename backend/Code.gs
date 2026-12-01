@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.12.01-1';
+const VERSION = '2026.12.01-2';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -256,9 +256,12 @@ function actClaimReward_(p) {
   };
   const roll = guestRollFor_(hash);
   if (!roll) fail_('Please roll the dice first.', 'NO_ROLL');
-  const pre = claimedBy(roll);
-  if (pre) return reply(pre, true);
-  assertNotPlayed_(inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized)));
+  // Outside the lock: one search by mobile finds both a retry of this claim and a number that already played.
+  // Who owns the roll is checked inside the lock (claimedBy).
+  const mine = inCampaign_(findRows_(SHEETS.PARTICIPANTS, 'Normalized_Mobile', v.normalized));
+  if (mine && mine.Game_ID === roll.Roll_ID) return reply(mine, true);
+  if (roll.Status === 'CLAIMED') fail_('This roll has already been claimed.', 'ROLL_USED');
+  assertNotPlayed_(mine);
   const referrer = referrerFor_(v);
 
   const out = withLock_(function () {
@@ -338,8 +341,8 @@ function actResolve_(p) {
   return {
     kind: ctx.kind,
     reward: publicReward_(ctx.row),
-    onlineClaim: ctx.kind === 'ONLINE' ? publicOnline_(findBy_(SHEETS.ONLINE, 'Coupon_Code', ctx.row.Coupon_Code)) : null,
-    appointment: ctx.kind === 'STORE' ? publicAppt_(findBy_(SHEETS.STORE, 'Coupon_Code', ctx.row.Coupon_Code)) : null,
+    onlineClaim: ctx.kind === 'ONLINE' ? onlineOf_(ctx.row) : null,
+    appointment: ctx.kind === 'STORE' ? apptOf_(ctx.row) : null,
     config: publicConfig_()
   };
 }
@@ -362,6 +365,7 @@ function actSubmitOnline_(p) {
     if (existing) {
       row = Object.assign(existing, { Updated_At: now, Product_Interest: interests.join(', '), Contact_Method: method, Preferred_Date: date, Preferred_Time: time, Notes: notes });
       writeRow_(sh, row._row, row);
+      if (ctx.row.Online_Claim_Status !== 'ONLINE_CLAIMED') updateParticipant_(ctx.row, { Online_Claim_Status: 'ONLINE_CLAIMED' });   // an earlier attempt stopped halfway (see onlineOf_)
       audit_('CUSTOMER', 'ONLINE_ENQUIRY_UPDATED', row.Online_Claim_ID, '');
     } else {
       row = {
@@ -572,7 +576,7 @@ function redeemCoupon_(staff, p) {
   };
   // Outside the lock: fail fast on unknown, redeemed or expired coupons (unless this is a retry).
   const first = participantByCoupon_(code);
-  if (!first || !earlier()) check(first);
+  if (!first || (couponStatus_(first) !== 'ACTIVE' && !earlier())) check(first);
   const branch = channel === 'ONLINE' ? { name: 'Online' } : ((staff.branch && staff.branch !== 'ALL') ? branch_(staff.branch) : (p.branchId ? branch_(p.branchId) : { name: '' }));
 
   return withLock_(function () {
@@ -680,10 +684,16 @@ function buildResult_(row) {
     referralCode: referralCodeOf_(row),
     onlineToken: qrToken_('ONLINE', row.Coupon_Code),
     storeToken: qrToken_('STORE', row.Coupon_Code),
-    onlineClaim: publicOnline_(findBy_(SHEETS.ONLINE, 'Coupon_Code', row.Coupon_Code)),
-    appointment: publicAppt_(findBy_(SHEETS.STORE, 'Coupon_Code', row.Coupon_Code))
+    onlineClaim: onlineOf_(row),
+    appointment: apptOf_(row)
   });
 }
+/**
+ * The customer's enquiry / booking. Each Sheet search can take about a second, so skip it while the customer's row
+ * still has the starting status (every enquiry, booking and visit changes it). Any other value, or blank, is looked up.
+ */
+function onlineOf_(row) { return row.Online_Claim_Status === 'NOT_CLAIMED' ? null : publicOnline_(findBy_(SHEETS.ONLINE, 'Coupon_Code', row.Coupon_Code)); }
+function apptOf_(row) { return row.Store_Visit_Status === 'NOT_BOOKED' ? null : publicAppt_(findBy_(SHEETS.STORE, 'Coupon_Code', row.Coupon_Code)); }
 
 function publicReward_(row) {
   return {
@@ -725,7 +735,8 @@ function participantByToken_(token, requiredKind) {
   token = String(token || '');
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) fail_('This QR code is not valid.', 'BAD_TOKEN');
   const hash = sha256Hex_(token);
-  const row = findBy_(SHEETS.PARTICIPANTS, 'Online_Token_Hash', hash) || findBy_(SHEETS.PARTICIPANTS, 'Store_Token_Hash', hash);
+  // Store first: the downloaded coupon has the Store QR, so this usually takes one search.
+  const row = findBy_(SHEETS.PARTICIPANTS, 'Store_Token_Hash', hash) || findBy_(SHEETS.PARTICIPANTS, 'Online_Token_Hash', hash);
   if (!row) fail_('This QR code is not valid.', 'BAD_TOKEN');
   const kind = row.Online_Token_Hash === hash ? 'ONLINE' : 'STORE';
   if (requiredKind && kind !== requiredKind) fail_('This QR code is for ' + (kind === 'ONLINE' ? 'online claims' : 'store visits') + '.', 'WRONG_QR');
@@ -766,11 +777,13 @@ function campaignOpen_() {
 }
 
 /* =========================== SECURITY HELPERS =========================== */
+let secretMemo_ = '';   // read once per execution: it signs every token
 function secret_() {
+  if (secretMemo_) return secretMemo_;
   const props = PropertiesService.getScriptProperties();
   let s = props.getProperty('SECRET');
   if (!s) { s = uuid_() + uuid_() + uuid_(); props.setProperty('SECRET', s); }
-  return s;
+  return (secretMemo_ = s);
 }
 function hmac_(msg) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(msg, secret_())).replace(/=+$/, ''); }
 function sha256Hex_(msg) {

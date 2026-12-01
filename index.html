@@ -86,7 +86,7 @@
           </div>
           <div class="cta-row">
             <button class="btn btn-gold btn-lg" id="btn-play" type="button"><span class="lbl">Play now</span></button>
-            <button class="btn btn-quiet" id="btn-my-reward" type="button" hidden>View my reward</button>
+            <button class="btn btn-ghost" id="btn-my-reward" type="button" hidden>View my reward</button>
           </div>
         </div>
       </div>
@@ -168,6 +168,7 @@
           <button class="btn btn-quiet" id="btn-motion" type="button" hidden><svg class="icon"><use href="#i-shake"/></svg>Turn on shake to roll</button>
         </div>
         <div class="fun" id="fun">
+          <button class="btn btn-ghost btn-sm" id="btn-another-top" data-another type="button">Play again with another number</button>
           <button class="btn btn-ghost btn-sm" id="btn-fun" type="button"><svg class="icon"><use href="#i-dice"/></svg><span class="lbl">Roll again for fun</span></button>
           <p class="fun-note" id="fun-note">Just for fun. Your reward is locked in and won't change.</p>
         </div>
@@ -183,7 +184,7 @@
 
         <div class="unlock" id="claim-box" hidden>
           <button class="btn btn-gold btn-lg btn-block" id="btn-claim" type="button"><span class="lbl">Avail this discount</span></button>
-          <p class="hint">Fill in a short form to get your coupon and QR code.</p>
+          <p class="hint">Fill in a short form to get your coupon and QR code. After that, you can play again with another number.</p>
         </div>
 
         <div class="unlock" id="unlock">
@@ -235,7 +236,7 @@
           </div>
         </div>
 
-        <button class="btn btn-ghost home-link" id="btn-another" type="button" hidden>Play with another number</button>
+        <button class="btn btn-ghost home-link" id="btn-another" data-another type="button" hidden>Play again with another number</button>
         <button class="btn btn-ghost home-link" type="button" data-home><svg class="icon"><use href="#i-back"/></svg>Back to home</button>
         <p class="fineprint">Valid on making charges only. Use once, online or in store. <a href="#" data-open="terms">Terms</a></p>
       </div>
