@@ -71,9 +71,10 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Play first, form later** is the default. Form-first must keep working as a fallback (section 6).
 - **No Jiyo Saj Ke branding** in pages, the tray, coupons or public file names.
 - **No "tap to enter" screen.** A slideshow of three posters replaced the home page film, so there's no film or film sound.
-- **"Play with another number"** (`[data-another]`; keep this exact wording) must be visible **without scrolling** on every screen after the first roll, on phones and desktop, except the dice screen before and during a roll, the form, and QR links opened on a device without a saved session. New visitors see only **Play now**.
+- **"Play with another number"** (`[data-another]`; keep this exact wording) must be visible **without scrolling** on every screen after the first roll, on phones and desktop, except the home page on upright phones, the dice screen before and during a roll, the form, and QR links opened on a device without a saved session. New visitors see only **Play now**.
   - **On the home page, it's a small button directly below View my reward**, including when there's also an unclaimed roll.
-- On the home page, the slideshow, headline, dice demo and buttons must **fit on one screen without scrolling**. The dice go **below the slideshow on upright phones and tablets**, and **beside it on wide screens** (desktop, laptops and sideways phones), so the tall posters stay large. This includes small phones (360×560), phones held sideways (740×360) and **laptops with 125–150% Windows scaling** (as small as 911×400 and 1093×490). On short, wide windows, the buttons sit beside the dice.
+- **Home page on upright phones (under 560 px wide):** the first view shows **a large poster with the dice demo below it**. The headline and buttons are a short scroll below. The top of the headline (or the invite label) shows at the bottom of the first view, so people know to scroll. Don't shrink the poster to fit the buttons.
+- **Home page everywhere else:** the slideshow, headline, dice demo and buttons must **fit on one screen without scrolling**. The dice go **below the slideshow on upright tablets**, and **beside it on wide screens** (desktop, laptops and sideways phones), so the tall posters stay large. This includes phones held sideways (740×360) and **laptops with 125–150% Windows scaling** (as small as 911×400 and 1093×490). On short, wide windows, the buttons sit beside the dice.
 - Staff scans redeem straight away. **All staff share one login.**
 - The form has no terms or marketing checkboxes.
 
@@ -164,7 +165,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Discount list:** with the headline on desktop, or closed below the first screen on phones.
 
 ### Home slideshow
-- **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the slideshow takes the leftover height. **The dice demo must be visible without scrolling and big enough to see the dice (by request):** about 25% of the visible height and at least 130 px, or 20% and at least 116 px with extra buttons.
+- **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the dice demo gets 25% of the visible height (at least 130 px), and the poster gets the rest of the first view, up to the full width. If the poster reaches the full width, the demo gets the extra height. Both must be fully visible without scrolling, for every type of customer.
 - **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5, for pictures 1, 2 and 3 in that order). **If pictures swap numbers, move each one's `alt`, `sparkles` and `enter` with it.** The `seconds` stay with the position. `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
 - **Transitions:** each one takes its idea from the picture it introduces: `silk` (folds of cloth), `facets` (a cut diamond, opening from the picture's first sparkle) and `dust` (gold dust). Keep them gold and warm, never rainbow or neon. Between transitions, use only the slow zoom, one sweep of light and small glints, so the text stays easy to read and skin isn't washed out.
 - **Fallback:** the `<img>`s under the canvas always crossfade. Customers see this with reduced motion, without WebGL, after a lost WebGL context, or on slow devices (two transitions in a row under 20 fps). Keep it working.
@@ -216,7 +217,7 @@ These fixed long freezes and slow screens. Don't undo them.
 **There are no browser tests in this repository.** For changes people will see, use a browser automation tool such as Playwright:
 - **Don't contact the real backend.** Intercept `https://script.google.com/**` and answer with `createGasRuntime(source).handleRequest_()` from `src/gas-shim.js`. For the form, intercept `https://api.postalpincode.in/**` too.
 - Test the production build with `npm run preview:vercel`, so the security headers apply. For local builds, use a placeholder `VITE_API_URL`, such as `https://script.google.com/macros/s/LOCAL/exec`. Check for console errors and CSP violations.
-- On the home page, test every state (new visitor, coupon, unclaimed roll, or both) at every size listed in section 2, and make sure the **last button** is on screen.
+- On the home page, test every state (new visitor, coupon, unclaimed roll, or both) at every size listed in section 2, and make sure the **last button** is on screen. On upright phones (at least 360×560), check instead that the whole poster and dice demo are in the first view, and that the last button can be reached by scrolling.
 - Test phone and desktop sizes, slow replies (1.5–4 s), and **lost replies where the server has already saved the data**.
 - Playwright's page checks can count as a user action, so they can make sound tests pass when they shouldn't. Use real input before any page checks.
 - **Look at the screenshots.** For dice changes, also throw several known results and check the top faces. `npm test` checks the physics, not how the dice look.

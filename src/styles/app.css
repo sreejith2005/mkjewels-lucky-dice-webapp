@@ -27,7 +27,7 @@ main { position: relative; z-index: 2; }
 .brand-logo.sm { width: 60px; }
 
 /* ---------- welcome ---------- */
-/* One screen, no scrolling: slideshow (takes the space left over), headline, dice demo, Play now */
+/* One screen, no scrolling: slideshow (takes the space left over), headline, dice demo, Play now. Upright phones differ: see below */
 #v-welcome { padding-top: 12px; }
 .welcome { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; grid-template-rows: minmax(0, 1fr) auto auto;
   height: calc(var(--app-h, 100vh) - 84px - env(safe-area-inset-top, 0px)); min-height: 430px; }
@@ -47,11 +47,6 @@ main { position: relative; z-index: 2; }
 .welcome-copy .lede { max-width: 32ch; }
 .cta-row { display: grid; gap: 8px; width: 100%; max-width: 380px; margin: 0 auto; }
 #btn-again { justify-self: center; }
-/* Phones: extra buttons for returning players. The dice demo must stay big enough to see the dice */
-@media (max-width: 559px) {
-  .welcome-game:has(#btn-again:not([hidden])) { grid-template-rows: clamp(116px, calc(var(--app-h, 100vh) * .2), 200px) auto; }
-}
-@media (max-width: 559px) and (max-height: 700px) { .welcome:has(#btn-again:not([hidden])) .invite { display: none; } }
 /* slideshow: the whole 3:4 picture, never cropped, as large as the space allows. Don't name a class `.show`: pop-up messages use it (#toast.show) */
 .welcome-show { order: -1; min-height: 0; min-width: 0; display: grid; place-items: center; container-type: size; }
 .slideshow { position: relative; height: 100%; max-width: 100%; height: min(100cqh, 133.333cqw); aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; isolation: isolate; background: #0b0807; box-shadow: var(--shadow); }
@@ -85,9 +80,17 @@ main { position: relative; z-index: 2; }
 [data-short] .cta-row { gap: 6px; }
 [data-short] .cta-row .btn { min-height: 44px; }
 [data-short] .cta-row .btn-lg { min-height: 48px; }
+/* Upright phones: a large poster and the dice demo fill the first view. The headline and buttons are a short scroll
+   below, and the top of the headline shows so people know to scroll. 112px = top bar, padding, gap and that 28px. */
 @media (max-width: 559px) {
-  [data-short] .welcome, [data-short] .welcome-game { gap: 8px; }
-  [data-short] .welcome:has(#btn-again:not([hidden])) .invite { display: none; }
+  .welcome { --first: calc(var(--app-h, 100vh) - 112px - env(safe-area-inset-top, 0px));
+    --poster: min(calc(var(--first) - max(130px, calc(var(--app-h, 100vh) * .25))), calc((100vw - 32px) * 1.3333));
+    height: auto; min-height: 0; grid-template-rows: none; }
+  .welcome-game { display: contents; }
+  .welcome-show { order: -2; height: var(--poster); }
+  .stage-frame.demo { order: -1; height: calc(var(--first) - var(--poster)); }
+  .cta-row { order: 1; }
+  [data-short] .campaign { display: block; }
 }
 /* Short, wide windows (phones on their side, small or scaled laptop screens): slideshow on the left, buttons beside the dice */
 @media (max-height: 520px) and (min-width: 560px) and (max-width: 1023px) {
