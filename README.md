@@ -87,7 +87,7 @@ VITE_PUBLIC_URL=https://luckydice.mkjewels.in
 - The camera is allowed only for the site itself; motion sensors are allowed for shake-to-roll.
 - `frame-ancestors 'none'` (and `X-Frame-Options: DENY`) blocks framing.
 - `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` are set.
-- `/assets/*` and `/film/*` are cached for a year; the two HTML pages are always revalidated. If you replace the film, give the new file a new name.
+- `/assets/*` is cached for a year; the two HTML pages and the slideshow pictures are always revalidated.
 
 **Error reports:** in production, browser errors are sent to the backend, at most 3 per page load. They appear in `Audit_Log` as `CLIENT_ERROR` rows (message trimmed to 300 characters; rate-limited).
 
@@ -101,7 +101,9 @@ Then:
 
 ## 3. How it works
 
-**Customer journey:** invitation link → welcome (the campaign film plays with sound, or from the first tap if the browser blocks sound before that; muting it is remembered; it stops when they move on), with a live dice demo and **Play now** on the same screen → 3D dice, with no form → their discount → **Avail this discount** → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
+**Home slideshow:** the pictures are `public/brand/1.jpeg`, `2.jpeg` and `3.jpeg` (3:4 portraits). To change how long each one stays on screen, edit `seconds` in `src/slideshow.config.js` (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. The same file sets each picture's transition (`silk`, `facets`, `dust` or `fade`), description and glints.
+
+**Customer journey:** invitation link → welcome (a slideshow of three campaign posters), with a live dice demo and **Play now** on the same screen → 3D dice, with no form → their discount → **Avail this discount** → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
 
 **Discount table** (server-side; the browser can't influence it):
 

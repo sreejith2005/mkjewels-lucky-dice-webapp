@@ -43,7 +43,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 1. **Only the server decides results.** `secureDie_()` uses a secure UUID with rejection sampling. The browser never chooses dice or discounts, and the server ignores any it sends.
 2. **Discount table** (`CONFIG.OFFER_TABLE`): 2→20, 3→21, 4→23, 5→24, 6→25, 7→27, 8→29, 9→31, 10→33, 11→37, 12→40. Only a double six gives 40%. It applies to **making charges only**.
    - **A new table applies only to new rolls.** Saved rolls and issued coupons keep their discount. `claimReward` uses the roll's saved `Offer_Percent` and never recalculates it. The site must not check a saved roll against `OFFERS`.
-   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
+   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; poster 1 (`public/brand/1.jpeg`, which needs new artwork) and its `alt` in `src/slideshow.config.js`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
 3. **No coupon or QR without the form.** The server enforces this; hiding buttons is never the protection.
    - `guestRoll` saves the dice in `Guest_Rolls` and returns only `{dice, total, offer, jackpot}` plus `existing`. It never returns a coupon code, token, session or ID.
    - `claimReward` checks the whole form, then issues the coupon under the lock for the **saved** roll.
@@ -66,11 +66,11 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 
 ### Client decisions (don't undo without asking)
 - **Play first, form later** is the default. Form-first must keep working as a fallback (section 6).
-- **No Jiyo Saj Ke branding** in pages, the tray, coupons or public file names. The current film still contains it (see "Film" in section 5).
-- **No "tap to enter" screen.** The film's sound is on by default.
+- **No Jiyo Saj Ke branding** in pages, the tray, coupons or public file names.
+- **No "tap to enter" screen.** A slideshow of three posters replaced the home page film, so there's no film or film sound.
 - **"Play with another number"** (`[data-another]`; keep this exact wording) must be visible **without scrolling** on every screen after the first roll, on phones and desktop, except the dice screen before and during a roll, the form, and QR links opened on a device without a saved session. New visitors see only **Play now**.
   - **On the home page, it's a small button directly below View my reward**, including when there's also an unclaimed roll.
-- On the home page, the film, headline, dice demo and buttons must **fit on one screen without scrolling**, with the dice below the film. This includes small phones (360×560), phones held sideways (740×360) and **laptops with 125–150% Windows scaling** (as small as 911×400 and 1093×490). On short, wide windows, the buttons sit beside the dice.
+- On the home page, the slideshow, headline, dice demo and buttons must **fit on one screen without scrolling**. The dice go **below the slideshow on upright phones and tablets**, and **beside it on wide screens** (desktop, laptops and sideways phones), so the tall posters stay large. This includes small phones (360×560), phones held sideways (740×360) and **laptops with 125–150% Windows scaling** (as small as 911×400 and 1093×490). On short, wide windows, the buttons sit beside the dice.
 - Staff scans redeem straight away. **All staff share one login.**
 - The form has no terms or marketing checkboxes.
 
@@ -89,7 +89,9 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 | `src/preview-backend.js` | Preview mode: runs the backend in the browser, using `localStorage`. |
 | `src/lib/` | `ui` (DOM helpers, calendar), `phone` (number rules), `qr`, `keepsakes` (coupon image), `audio`, `haptics`, `motion` (shake), `fx` (confetti), `errors` (error reports). |
 | `src/styles/` | `base.css` (design tokens, shared parts), `app.css` (customer app, also loaded by the staff portal), `staff.css` (staff portal). **`staff.js` loads `app.css` too, so check for class name clashes.** |
-| `public/brand/`, `public/film/` | Official logo (**never redraw or recolour the logo file**) and the film. |
+| `src/slideshow.config.js` | **Home slideshow: pictures, seconds per picture and transitions. Change timings only here.** |
+| `src/lib/slideshow.js`, `slideshow-gl.js` | Home slideshow: loading, timing and controls, and its WebGL effects (one hand-written shader, no library). |
+| `public/brand/` | Official logo (**never redraw or recolour the logo file**) and the slideshow pictures (`1.jpeg`, `2.jpeg`, `3.jpeg`). |
 | `tests/` | `backend` (business rules), `scale` (20,000 participants) and `physics`. |
 | `vercel.json`, `vite.config.js`, `dev/` | Security headers and caching, build checks, and a local server that uses the Vercel headers. |
 
@@ -138,8 +140,8 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Quiet luxury:** serif headings, sentence-case buttons and short text. Avoid neon, casino styling, extra emoji, ornaments, numbered labels, animated backgrounds and lots of exclamation marks. Only the big discount number may use gradient text (`.gold-text` in the staff portal counts too).
 - **Themes:** light (white and gold) is the default, and the choice is saved in `mk_theme`. Use the colour tokens in `base.css`. The 3D tray stays dark in both themes. The customer top bar shows "MK JEWELS" as text.
 - Reuse the shared styles: `.btn-gold`, `.btn-ghost`, `.btn-quiet`, `.card`, `.field`, `.input`, `.chips`, `.cal`, `.eyebrow`, `.display` and `.gold-text`. Fonts come from `@fontsource`, not an outside website.
-- **Don't use** `backdrop-filter`, `mix-blend-mode`, animated blur or endless decorative animation. The home dice demo is the exception; loading indicators and the how-to-roll hints are also fine. Don't animate the size of the 3D area.
-- **Sound and vibration:** create sounds in `audio.js` (no audio files), and play them only after a user action. The film is separate (see below). Dice should make short, dry knocks, never bell-like ringing. Use only `haptic()` and `hapticPattern()` for vibration.
+- **Don't use** `backdrop-filter`, `mix-blend-mode`, animated blur or endless decorative animation. The home dice demo and slideshow are the exceptions; loading indicators and the how-to-roll hints are also fine. Don't animate the size of the 3D area.
+- **Sound and vibration:** create sounds in `audio.js` (no audio files), and play them only after a user action. Dice should make short, dry knocks, never bell-like ringing. Use only `haptic()` and `hapticPattern()` for vibration.
 
 ### Customer screens
 - **Unclaimed roll:** stored in `S.pending` (`mk_ldd_roll`), never in `S.result`. `S.guest` means the play screen is showing a guest game. There, use `reward()`, not `S.result`.
@@ -153,13 +155,15 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **How to roll:** `#howto` opens before each real roll. Its "Let's roll" button asks for motion access on iPhones.
 - **Fun rolls** happen only on the device. They never call the server or change the reward. Play with another number is disabled during one.
 - **Dice demo:** watch-only and silent, always labelled "Example roll", and never calls the server. It's a still image with reduced motion. Tapping it does the same as the main button.
-- **Discount list:** beside the film on desktop, or closed below the first screen on phones.
+- **Discount list:** with the headline on desktop, or closed below the first screen on phones.
 
-### Film (`film` and `FILM` in `main.js`)
-- It's on the home page only. `go()` stops and mutes it when the customer leaves, and it pauses when the tab is hidden.
-- Sound is on by default. If the browser blocks sound, the film plays silently and turns sound on at the first tap on the home page (scrolling doesn't count). Muting is saved in `mk_film_sound`, and the top-bar sound button also controls the film. It doesn't autoplay with Data Saver, 2G or reduced motion.
-- **The client plans to replace it.** The current 30-second film ends with a Jiyo Saj Ke card at 28.65 s. It's still in the files, so `FILM.loopAt` restarts the film at 28.2 s, but only if its length matches `FILM.duration`.
-- **To replace it:** use **new file names** (files in `/film/` are cached for a year) and update `FILM`. Change the cover image (`poster.jpg`) in `index.html` and `app.css`. Then delete `loopAt`, `duration` and the code that uses them. Encode as H.264 (CRF 24–25) with AAC and `+faststart`. The large original files in `public/brand/` are git-ignored, so don't commit them.
+### Home slideshow
+- **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the slideshow takes the leftover height. The dice demo is kept short there, and shorter still when there are extra buttons.
+- **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
+- **Transitions:** each one takes its idea from the picture it introduces: `silk` (folds of cloth), `facets` (a cut diamond, opening from the picture's first sparkle) and `dust` (gold dust). Keep them gold and warm, never rainbow or neon. Between transitions, use only the slow zoom, one sweep of light and small glints, so the text stays easy to read and skin isn't washed out.
+- **Fallback:** the `<img>`s under the canvas always crossfade. Customers see this with reduced motion, without WebGL, after a lost WebGL context, or on slow devices (two transitions in a row under 20 fps). Keep it working.
+- **Controls:** a pause button (needed for accessibility), progress bars (tap to jump), swipe, and press and hold to pause. It stops when the customer leaves home or the tab is hidden. It has its own small WebGL context, created once per visit and separate from the dice.
+- **To replace a picture:** use a 3:4 image and update its `alt` and `sparkles`. Any discounts shown must match `CONFIG.OFFER_TABLE`. These files keep the same names, so don't give them a long cache. The large original files in `public/brand/` are git-ignored, so don't commit them.
 
 ### Keep it fast
 These fixed long freezes and slow screens. Don't undo them.
@@ -182,7 +186,7 @@ These fixed long freezes and slow screens. Don't undo them.
 ### Security headers and caching
 - The CSP (`vercel.json`) allows scripts only from the site itself, plus the theme script's SHA-256 hash. If you change that script, the build fails and shows the new hash.
 - If the browser needs to contact another website, add it to `connect-src`. The current list is `script.google.com`, `script.googleusercontent.com` and `api.postalpincode.in`. Workers can use `'self'` and `blob:`. Only this site can use the camera and motion sensors.
-- `/assets/*` and `/film/*` are cached for a year. The HTML pages use `no-cache`.
+- `/assets/*` is cached for a year. The HTML pages use `no-cache`.
 
 ## 6. Play-first, form-first and older backends
 - **Play-first (default):** `guestRoll`, then `claimReward`. **Form-first:** `register`, then `roll`. **Both must keep working.**
@@ -203,7 +207,7 @@ These fixed long freezes and slow screens. Don't undo them.
 - Test the production build with `npm run preview:vercel`, so the security headers apply. For local builds, use a placeholder `VITE_API_URL`, such as `https://script.google.com/macros/s/LOCAL/exec`. Check for console errors and CSP violations.
 - On the home page, test every state (new visitor, coupon, unclaimed roll, or both) at every size listed in section 2, and make sure the **last button** is on screen.
 - Test phone and desktop sizes, slow replies (1.5–4 s), and **lost replies where the server has already saved the data**.
-- Playwright's page checks can count as a user action, so they can make film sound and autoplay tests pass when they shouldn't. Use real input before any page checks.
+- Playwright's page checks can count as a user action, so they can make sound tests pass when they shouldn't. Use real input before any page checks.
 - **Look at the screenshots.** For dice changes, also throw several known results and check the top faces. `npm test` checks the physics, not how the dice look.
 
 ## 8. Finishing a change
@@ -220,7 +224,7 @@ These fixed long freezes and slow screens. Don't undo them.
 7. Use simple language with the client: what changed, what they need to do, how to check it, and what wasn't tested. If they can't see a change, **check every state a customer could be in, at scaled laptop sizes too, on the live site** before blaming their browser cache.
 
 ## 9. Waiting on the client (ask before building)
-- A new film.
+- Corrected artwork for poster 2, which says "Vaild" instead of "Valid" (`public/brand/2.jpeg`).
 - Final Terms & Conditions. `SHEETS.terms` is only a draft. Suggest saying that earlier rolls and coupons keep their original discount.
 - OTP checks for mobile numbers (provider not chosen). To limit repeat rolls, the OTP must come **before** the roll, not only at the form.
 - WhatsApp message templates, and CRM or Jewel OS sync.

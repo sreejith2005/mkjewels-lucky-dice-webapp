@@ -27,16 +27,17 @@ main { position: relative; z-index: 2; }
 .brand-logo.sm { width: 60px; }
 
 /* ---------- welcome ---------- */
-/* One screen, no scrolling: film, headline, dice demo (takes the space left over), Play now */
+/* One screen, no scrolling: slideshow (takes the space left over), headline, dice demo, Play now */
 #v-welcome { padding-top: 12px; }
-.welcome { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; grid-template-rows: auto auto minmax(0, 1fr);
+.welcome { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; grid-template-rows: minmax(0, 1fr) auto auto;
   height: calc(100vh - 84px - env(safe-area-inset-top, 0px)); height: calc(100svh - 84px - env(safe-area-inset-top, 0px)); min-height: 430px; }
 .welcome-copy { text-align: center; display: grid; justify-items: center; gap: 6px; }
-.welcome-game { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; min-height: 0; min-width: 0; }
+.welcome-game { display: grid; grid-template-rows: clamp(96px, 20vh, 260px) auto; gap: 12px; min-height: 0; min-width: 0; }
 .stage-frame.demo { max-width: none; height: 100%; min-height: 0; border-radius: 18px; cursor: pointer; }
 .stage-frame.demo canvas { pointer-events: none; }
-.demo-tag { position: absolute; left: 12px; top: 10px; z-index: 3; font-size: 12.5px; color: #cdbb94; pointer-events: none; }
-.stage-frame.demo .dice-readout { bottom: 10px; }
+.demo-tag { position: absolute; left: 8px; top: 8px; z-index: 3; padding: 3px 9px; border-radius: 999px; background: rgba(8, 7, 6, .72); font-size: 12.5px; color: #cdbb94; pointer-events: none; }
+.stage-frame.demo .dice-readout { left: auto; right: 8px; bottom: 8px; }
+.stage-frame.demo .dice-readout span { padding: 5px 12px; font-size: 14px; }
 .invite { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); font-size: 15px; color: var(--heading); }
 .invite .icon { color: var(--accent); width: 18px; height: 18px; }
 .hero-title { font-size: clamp(22px, 6.5vw, 40px); line-height: 1.1; }
@@ -46,15 +47,27 @@ main { position: relative; z-index: 2; }
 .welcome-copy .lede { max-width: 32ch; }
 .cta-row { display: grid; gap: 8px; width: 100%; max-width: 380px; margin: 0 auto; }
 #btn-again { justify-self: center; }
-/* campaign film: muted autoplay, sound on request, paused whenever the home screen is left */
-.welcome-film { order: -1; display: grid; justify-items: center; }
-.film { position: relative; margin: 0; width: min(100%, 53vh); width: min(100%, 53svh); max-width: 720px; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; background: #0b0807 url('/film/poster.jpg') center / cover; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .28); }
-.film video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
-.film-sound { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 11px; border-radius: 999px; border: 1px solid rgba(212, 180, 119, .55); background: rgba(10, 7, 6, .72); color: #f4e3bd; font: 500 14px/1 var(--sans); cursor: pointer; }
-.film-sound .icon { width: 18px; height: 18px; }
-.film-sound[aria-pressed='true'] span { display: none; }
-.film-sound[aria-pressed='true'] { padding: 0 11px; }
-.film-play { position: absolute; inset: 0; margin: auto; z-index: 2; width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(212, 180, 119, .7); background: rgba(10, 7, 6, .6); color: #f4e3bd; display: grid; place-items: center; cursor: pointer; }
+/* Phones: extra buttons for returning players take their space from the dice demo, so the slideshow stays large */
+@media (max-width: 559px) {
+  .welcome-game:has(#btn-again:not([hidden])) { grid-template-rows: 88px auto; }
+}
+@media (max-width: 559px) and (max-height: 700px) { .welcome:has(#btn-again:not([hidden])) .invite { display: none; } }
+/* slideshow: the whole 3:4 picture, never cropped, as large as the space allows */
+.welcome-show { order: -1; min-height: 0; min-width: 0; display: grid; place-items: center; container-type: size; }
+.show { position: relative; height: 46vh; height: min(100cqh, 133.333cqw); aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; isolation: isolate; background: #0b0807; box-shadow: var(--shadow); }
+.show-stage { position: absolute; inset: 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.show-pic, .show-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.show-pic { object-fit: cover; opacity: 0; transition: opacity .9s var(--ease); }
+.show-pic.on { opacity: 1; }
+.show-bars { position: absolute; z-index: 2; left: 12px; right: 44px; top: 0; display: flex; }
+.show-bar { flex: 1; min-width: 0; height: 42px; padding: 0 3px 30px; border: 0; background: none; cursor: pointer; display: grid; align-items: center; }
+.show-bar span { display: block; height: 2px; border-radius: 2px; background: rgba(244, 227, 189, .3); overflow: hidden; }
+.show-bar i { display: block; height: 100%; background: #f0d79f; transform: scaleX(0); transform-origin: left; }
+.show-toggle { position: absolute; z-index: 2; right: 0; top: 0; width: 44px; height: 44px; padding: 1px 0 0; border: 0; background: none; color: #f0d79f; display: grid; place-items: start center; cursor: pointer; }
+.show-toggle svg { width: 20px; height: 20px; }
+.show-toggle .ic-play, .show-toggle.paused .ic-pause { display: none; }
+.show-toggle.paused .ic-play { display: inline; }
+.show-bar:focus-visible, .show-toggle:focus-visible { outline: 2px solid #f0d79f; outline-offset: -4px; border-radius: 12px; }
 .stage-frame { position: relative; width: 100%; max-width: 620px; border-radius: 28px; overflow: hidden; isolation: isolate; background: #070605; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .25); }
 .stage-host { position: absolute; inset: 0; }
 .stage-host canvas { display: block; width: 100% !important; height: 100% !important; }
@@ -77,13 +90,12 @@ main { position: relative; z-index: 2; }
   .cta-row .btn { min-height: 44px; }
   .cta-row .btn-lg { min-height: 48px; }
 }
-/* Short, wide windows (phones on their side, small or scaled laptop screens): film on top, buttons beside the dice */
+/* Short, wide windows (phones on their side, small or scaled laptop screens): slideshow on the left, buttons beside the dice */
 @media (max-height: 520px) and (min-width: 560px) and (max-width: 1023px) {
-  .welcome { grid-template: "film copy" auto "game game" minmax(0, 1fr) / auto minmax(0, 1fr); gap: 12px 16px; max-width: none; min-height: 0; }
-  .welcome-film { grid-area: film; }
+  .welcome { grid-template: "show copy" auto "show game" minmax(0, 1fr) / calc((100vh - 84px) * .75) minmax(0, 1fr); gap: 12px 16px; max-width: none; min-height: 0; }
+  .welcome-show { grid-area: show; order: 0; }
   .welcome-copy { grid-area: copy; align-self: center; }
   .welcome-game { grid-area: game; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 230px; align-items: center; }
-  .film { width: calc((100vh - 84px) * .7); width: calc((100svh - 84px) * .7); }
   .hero-title { font-size: 26px; }
 }
 
@@ -271,23 +283,22 @@ main { position: relative; z-index: 2; }
   .date-pop { position: absolute; left: 0; top: 100%; width: max(100%, 330px); }
 }
 @media (min-width: 1024px) {
-  /* text on the left; film with the dice demo and Play now under it on the right */
-  .welcome { --film: min(60vw, calc((100svh - 100px) * .98)); max-width: 1440px; grid-template: "copy film" auto "copy game" minmax(0, 1fr) / minmax(0, 1fr) var(--film);
-    column-gap: 48px; row-gap: 14px; height: calc(100svh - 92px); min-height: 520px; }
+  /* text, dice demo and Play now on the left; slideshow at full height on the right */
+  .welcome { max-width: 1440px; grid-template: "copy show" auto "game show" minmax(0, 1fr) / minmax(0, 1fr) min(48vw, calc((100svh - 92px) * .75));
+    column-gap: 48px; row-gap: 18px; height: calc(100svh - 92px); min-height: 520px; }
   .welcome-copy { grid-area: copy; align-self: center; }
-  .welcome-film { grid-area: film; order: 0; }
-  .welcome-game { grid-area: game; }
+  .welcome-show { grid-area: show; order: 0; }
+  .welcome-game { grid-area: game; grid-template-rows: minmax(0, 1fr) auto; }
   .stage-frame.demo .dice-readout { left: auto; right: 18px; bottom: 18px; }
-  .welcome-copy { grid-row: 1 / -1; }
-  .welcome-copy .odds { margin: 10px 0 0; max-width: 400px; text-align: left; }
+  .welcome-copy .odds { margin: 0; max-width: none; text-align: left; }
   .welcome-copy .odds-title { padding: 0; }
   .welcome-copy .odds-list { justify-content: flex-start; }
-  .film { width: 100%; max-width: none; border-radius: 22px; }
+  .show { border-radius: 22px; }
   .wordmark { font-size: 21px; }
   .btn.only-phone { display: none; }
   .btn.only-desk { display: inline-flex; }
   .welcome-copy { text-align: left; justify-items: start; gap: 14px; }
-  .hero-title { font-size: clamp(40px, 4.2vw, 64px); max-width: 12ch; }
+  .hero-title { font-size: clamp(40px, 4.2vw, 64px); max-width: 16ch; }
   .play-stage { max-width: 1120px; }
   .stage-frame.game { height: min(76vh, 760px); max-height: none; }
   #v-play[data-state='won'] { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 44px; max-width: 1360px; margin: 0 auto; }
@@ -296,8 +307,7 @@ main { position: relative; z-index: 2; }
   #v-play[data-state='won'] .result { grid-column: 2; grid-row: 1 / span 2; align-self: start; padding-top: 0; max-width: 480px; margin: 0; }
 }
 @media (min-width: 1024px) and (max-height: 700px) {
-  .welcome { --film: min(52vw, 660px); min-height: 0; }
-  .film { width: min(100%, calc((100svh - 100px) * .88)); }
+  .welcome { min-height: 0; }
   .welcome-game { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 230px; align-items: center; }
   .hero-title { font-size: clamp(32px, 3.6vw, 48px); }
 }

@@ -8,6 +8,8 @@ import * as sfx from './lib/audio.js';
 import { haptic, hapticPattern } from './lib/haptics.js';
 import { confetti } from './lib/fx.js';
 import { installErrorReporting } from './lib/errors.js';
+import { createSlideshow } from './lib/slideshow.js';
+import { SLIDES, TRANSITION_SECONDS } from './slideshow.config.js';
 import { FallbackStage } from './dice/fallback.js';
 import { motionSupported, motionNeedsPermission, motionPermission, requestMotion, shakeDetector } from './lib/motion.js';
 
@@ -96,7 +98,7 @@ let current = null;
 function go(name, { scroll = true } = {}) {
   views.forEach((v) => { v.hidden = v.dataset.view !== name; });
   current = name;
-  if (name === 'welcome') { film.show(); demo.show(); } else { film.leave(); demo.leave(); }
+  if (name === 'welcome') { slideshow.show(); demo.show(); } else { slideshow.leave(); demo.leave(); }
   if (name !== 'play') disposeGame();
   if (scroll) window.scrollTo(0, 0);
   document.title = { welcome: 'MK Jewels – Lucky Double Dice', register: 'Your details · MK Jewels', play: 'Your roll · MK Jewels', online: 'Shop online · MK Jewels', store: 'Book a store visit · MK Jewels' }[name] || document.title;
@@ -117,86 +119,9 @@ function makeStage(host, mode, opts = {}) {
   }
   return new FallbackStage(host);
 }
-/* ---------------------------------------------------------------- campaign film (home screen) */
-// To replace the film, add files with NEW names (/film/* is cached for a year), update these paths, then delete
-// `loopAt` and `duration`. They are only for this 30 s film: it loops before its end card (old campaign branding,
-// from 28.65 s). A film of any other length always plays in full.
-const FILM = { small: '/film/mk-film-720.mp4', large: '/film/mk-film-1080.mp4', loopAt: 28.2, duration: 30 };
-const film = (() => {
-  const v = $('#film-video'), soundBtn = $('#film-sound'), playBtn = $('#film-play');
-  const conn = navigator.connection || {};
-  const saveData = !!conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '');
-  const autoplay = !reduced && !saveData;
-  let loaded = false;
-  const load = () => {
-    if (loaded) return; loaded = true;
-    const big = Math.min(innerWidth, 1400) * (devicePixelRatio || 1) >= 1500 && !saveData;
-    v.src = big ? FILM.large : FILM.small;
-  };
-  const paint = () => {
-    const on = !v.muted && !v.paused;
-    soundBtn.setAttribute('aria-pressed', String(on));
-    soundBtn.setAttribute('aria-label', on ? 'Mute the film' : 'Play the film with sound');
-    $('use', soundBtn).setAttribute('href', on ? '#i-sound' : '#i-mute');
-    if (!v.paused) playBtn.hidden = true;
-  };
-  /** Sound is on by default; it stays off once the visitor mutes the film or the whole site. */
-  let pref = (() => { try { return localStorage.getItem('mk_film_sound') !== 'off'; } catch (e) { return true; } })();
-  const wantSound = () => pref && sfx.soundEnabled();
-  let showing = false, waiting = false, resume = false;
-  const attempt = () => { const p = v.play(); return p && p.then ? p : Promise.resolve(); };
-  const playMuted = () => {
-    v.muted = true;
-    attempt().catch((e) => { if (showing && e.name === 'NotAllowedError') playBtn.hidden = false; });
-  };
-  /** Browsers may block sound before the first tap: then play silently and turn sound on at that tap. */
-  const start = () => {
-    load();
-    if (!wantSound()) { waiting = false; playMuted(); return; }
-    v.muted = false;
-    attempt().then(() => { waiting = false; }, (e) => {
-      if (!showing || e.name !== 'NotAllowedError') return;
-      waiting = true; playMuted();
-    });
-  };
-  const onGesture = (e) => {
-    if (!waiting || !showing || v.paused || !wantSound()) return;
-    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;   // a scroll is not a tap: trying now would interrupt the film
-    const el = e.target instanceof Element ? e.target : null;
-    if (el && el.closest('#film')) return;   // the film's own controls handle it
-    if (e.type === 'touchend' && el && el.closest('button, a, input, select, label, summary')) return;   // handled by its click
-    start();
-  };
-  ['click', 'touchend', 'keydown'].forEach((ev) => addEventListener(ev, onGesture, { capture: true, passive: true }));
-  const setSound = (on) => {
-    pref = on; waiting = false;
-    try { localStorage.setItem('mk_film_sound', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
-    if (on) {
-      if (!sfx.soundEnabled()) { sfx.setSound(true); paintSound(); }
-      playBtn.hidden = true; start();
-    } else v.muted = true;
-    paint();
-  };
-  soundBtn.addEventListener('click', (e) => { e.stopPropagation(); sfx.unlockAudio(); setSound(v.muted || v.paused); });
-  v.addEventListener('click', () => setSound(v.muted || v.paused));
-  playBtn.addEventListener('click', () => { playBtn.hidden = true; start(); });
-  ['play', 'pause', 'volumechange'].forEach((ev) => v.addEventListener(ev, paint));
-  // timeupdate fires at least every 250 ms, so this always lands before the end card.
-  v.addEventListener('timeupdate', () => { if (FILM.loopAt && Math.abs(v.duration - FILM.duration) < 0.2 && v.currentTime >= FILM.loopAt) v.currentTime = 0; });
-  // Never keep playing (with sound) in a background tab or behind the lock screen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { resume = showing && !v.paused; if (resume) v.pause(); }
-    else if (resume) { resume = false; if (showing) start(); }
-  });
-  return {
-    /** Home screen: play with sound unless the visitor muted it (or the browser blocks it until a tap). */
-    show() { showing = true; if (autoplay) start(); else playBtn.hidden = false; paint(); },
-    /** Leaving home: stop the film so it never plays over the dice. The saved choice is kept. */
-    leave() { showing = waiting = resume = false; if (!v.paused) v.pause(); v.muted = true; paint(); },
-    /** The top-bar sound button changed. */
-    sync() { if (showing && !v.paused) start(); paint(); }
-  };
-})();
+/* ---------------------------------------------------------------- slideshow (home screen) */
+// Pictures and timings are in slideshow.config.js.
+const slideshow = createSlideshow($('#slideshow'), { slides: SLIDES, transition: TRANSITION_SECONDS, reduced });
 
 /* ---------------------------------------------------------------- dice demo (home screen) */
 // The real tray rolling example results, silently. Local and for show only: it never calls the server.
@@ -254,7 +179,7 @@ function paintSound() {
   soundBtn.innerHTML = `<svg class="icon"><use href="#i-${on ? 'sound' : 'mute'}"/></svg>`;
   soundBtn.setAttribute('aria-pressed', String(on)); soundBtn.setAttribute('aria-label', on ? 'Sound on, tap to mute' : 'Sound off, tap to unmute');
 }
-soundBtn.addEventListener('click', () => { sfx.setSound(!sfx.soundEnabled()); paintSound(); film.sync(); sfx.tap(); });
+soundBtn.addEventListener('click', () => { sfx.setSound(!sfx.soundEnabled()); paintSound(); sfx.tap(); });
 paintSound();
 addEventListener('pointerdown', () => sfx.unlockAudio(), { capture: true });
 addEventListener('keydown', () => sfx.unlockAudio(), { capture: true });
@@ -947,7 +872,7 @@ function confirmSheet(title, body, ok) {
 
 /* ================================================================ home, navigation */
 function paintOdds() {
-  if (matchMedia('(min-width: 1024px)').matches) { $('#odds-box').open = true; $('.welcome-copy').append($('#odds-box')); }   // beside the film and dice
+  if (matchMedia('(min-width: 1024px)').matches) { $('#odds-box').open = true; $('.welcome-copy').append($('#odds-box')); }   // beside the slideshow
   $('#odds').innerHTML = Object.entries(OFFERS).map(([t, o]) => `<li${t === '12' ? ' class="jack"' : ''}><span>${t === '12' ? '6 + 6' : t} →</span><b>${o}%</b></li>`).join('');
 }
 

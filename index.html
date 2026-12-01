@@ -71,12 +71,17 @@
           <h1 class="display hero-title">Win up to <em>40% off</em> making charges</h1>
           
         </div>
-        <div class="welcome-film">
-          <figure class="film" id="film">
-            <video id="film-video" playsinline muted loop preload="none" poster="/film/poster.jpg" aria-label="MK Jewels film"></video>
-            <button class="film-play" id="film-play" type="button" aria-label="Play the film" hidden><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
-            <button class="film-sound" id="film-sound" type="button" aria-pressed="false"><svg class="icon"><use href="#i-mute"/></svg><span>Tap for sound</span></button>
-          </figure>
+        <div class="welcome-show">
+          <section class="show" id="slideshow" aria-roledescription="carousel" aria-label="This month at MK Jewels">
+            <div class="show-stage" data-stage></div>
+            <div class="show-bars" data-bars></div>
+            <button class="show-toggle" type="button" data-toggle aria-label="Pause the slideshow"><svg
+                viewBox="0 0 24 24" aria-hidden="true">
+                <path class="ic-pause" d="M9 7v10M15 7v10" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" />
+                <path class="ic-play" d="M9 6.5v11l8.5-5.5z" fill="currentColor" />
+              </svg></button>
+          </section>
         </div>
         <div class="welcome-game">
           <div class="stage-frame demo" id="demo-frame">
