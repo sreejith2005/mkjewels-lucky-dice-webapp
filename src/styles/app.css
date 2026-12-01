@@ -59,15 +59,11 @@ main { position: relative; z-index: 2; }
 .show-pic, .show-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .show-pic { object-fit: cover; opacity: 0; transition: opacity .9s var(--ease); }
 .show-pic.on { opacity: 1; }
-.show-bars { position: absolute; z-index: 2; left: 12px; right: 44px; top: 0; display: flex; }
-.show-bar { flex: 1; min-width: 0; height: 42px; padding: 0 3px 30px; border: 0; background: none; cursor: pointer; display: grid; align-items: center; }
-.show-bar span { display: block; height: 2px; border-radius: 2px; background: rgba(244, 227, 189, .3); overflow: hidden; }
-.show-bar i { display: block; height: 100%; background: #f0d79f; transform: scaleX(0); transform-origin: left; }
 .show-toggle { position: absolute; z-index: 2; right: 0; top: 0; width: 44px; height: 44px; padding: 1px 0 0; border: 0; background: none; color: #f0d79f; display: grid; place-items: start center; cursor: pointer; }
 .show-toggle svg { width: 20px; height: 20px; }
 .show-toggle .ic-play, .show-toggle.paused .ic-pause { display: none; }
 .show-toggle.paused .ic-play { display: inline; }
-.show-bar:focus-visible, .show-toggle:focus-visible { outline: 2px solid #f0d79f; outline-offset: -4px; border-radius: 12px; }
+.show-toggle:focus-visible { outline: 2px solid #f0d79f; outline-offset: -4px; border-radius: 12px; }
 .stage-frame { position: relative; width: 100%; max-width: 620px; border-radius: 28px; overflow: hidden; isolation: isolate; background: #070605; box-shadow: var(--shadow); border: 1px solid rgba(212, 180, 119, .25); }
 .stage-host { position: absolute; inset: 0; }
 .stage-host canvas { display: block; width: 100% !important; height: 100% !important; }
@@ -148,9 +144,27 @@ main { position: relative; z-index: 2; }
 
 .unlock { display: grid; gap: 10px; justify-items: center; text-align: center; }
 .revealed { display: grid; gap: 22px; }
+/* Short screens: an unclaimed roll's discount and all its buttons fit without scrolling */
+@media (max-height: 700px) {
+  .result:has(#claim-box:not([hidden])) { gap: 12px; padding-top: 12px; }
+  .result:has(#claim-box:not([hidden])) .offer { font-size: clamp(72px, 15vh, 110px); }
+  #claim-box { grid-template-columns: 1fr 1fr; gap: 8px; }
+  #claim-box > .btn-lg, #claim-box > .hint { grid-column: 1 / -1; }
+  #claim-box > .hint { order: 1; font-size: 13.5px; }
+  #claim-box > .btn-ghost { width: 100%; min-height: 46px; padding: 4px 8px; font-size: 14px; line-height: 1.15; white-space: normal; }
+  #claim-box:has(#btn-more[hidden]) > #btn-another-claim { grid-column: 1 / -1; width: auto; padding: 4px 16px; }
+}
+@media (max-height: 520px) and (min-width: 560px) and (max-width: 1023px) {
+  .result:has(#claim-box:not([hidden])) { max-width: 860px; grid-template-columns: 1fr 1.2fr; align-items: center; column-gap: 24px; }
+  .result:has(#claim-box:not([hidden])) > .home-link { grid-column: 1; }
+  .result:has(#claim-box:not([hidden])) > .fineprint { grid-column: 2; }
+}
 .coupon-qr { display: grid; justify-items: center; gap: 8px; padding-top: 4px; }
 .coupon-qr .qr { max-width: 190px; }
 .reward { scroll-margin-top: 76px; }
+.rolls { list-style: none; display: flex; justify-content: center; gap: 8px; margin: 8px 0 0; padding: 0; }
+.rolls li { min-width: 58px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 15px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rolls .best { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .coupon { scroll-margin-top: 76px; position: relative; border-radius: 20px; padding: 20px; background: var(--surface); border: 1.5px solid var(--line-strong); box-shadow: var(--shadow); overflow: hidden; display: grid; gap: 14px; }
 .coupon-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .coupon-label { margin: 0 0 6px; font-size: 13.5px; color: var(--muted); }

@@ -74,7 +74,6 @@
         <div class="welcome-show">
           <section class="show" id="slideshow" aria-roledescription="carousel" aria-label="This month at MK Jewels">
             <div class="show-stage" data-stage></div>
-            <div class="show-bars" data-bars></div>
             <button class="show-toggle" type="button" data-toggle aria-label="Pause the slideshow"><svg
                 viewBox="0 0 24 24" aria-hidden="true">
                 <path class="ic-pause" d="M9 7v10M15 7v10" fill="none" stroke="currentColor" stroke-width="2"
@@ -171,6 +170,7 @@
         <div class="play-controls">
           <p class="play-hint" id="play-hint" aria-live="polite">Swipe the dice up to throw them</p>
           <button class="btn btn-gold btn-lg btn-block" id="btn-roll" type="button"><span class="lbl">Roll the dice</span></button>
+          <button class="btn btn-quiet" id="btn-keep" type="button" hidden>Keep my discount</button>
           <button class="btn btn-quiet" id="btn-motion" type="button" hidden><svg class="icon"><use href="#i-shake"/></svg>Turn on shake to roll</button>
         </div>
         <div class="fun" id="fun">
@@ -186,12 +186,14 @@
           <p class="jackpot" id="r-jackpot" hidden>Double six</p>
           <p class="offer"><span id="r-offer">20</span><span class="pct">%</span></p>
           <p class="offer-sub">off making charges</p>
+          <ul class="rolls" id="r-rolls" aria-label="Your rolls" hidden></ul>
           <button class="btn btn-ghost btn-sm only-desk" id="btn-another-side" data-another type="button" hidden>Play with another number</button>
         </div>
 
         <div class="unlock" id="claim-box" hidden>
+          <button class="btn btn-gold btn-lg btn-block" id="btn-more" type="button" hidden><span class="lbl">Roll again</span></button>
           <button class="btn btn-gold btn-lg btn-block" id="btn-claim" type="button"><span class="lbl">Avail this discount</span></button>
-          <p class="hint">Fill in a short form to get your coupon and QR code. After that, you can play with another number.</p>
+          <p class="hint" id="claim-hint">Fill in a short form to get your coupon and QR code. After that, you can play with another number.</p>
           <button class="btn btn-ghost btn-sm" id="btn-another-claim" data-another type="button">Play with another number</button>
         </div>
 

@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.12.01-2';
+const VERSION = '2026.12.01-3';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -28,6 +28,7 @@ const CONFIG = {
 
   // Official discount table (dice total → % off making charges). Do not edit mid-campaign.
   OFFER_TABLE: { 2: 20, 3: 21, 4: 23, 5: 24, 6: 25, 7: 27, 8: 29, 9: 31, 10: 33, 11: 37, 12: 40 },   // new rolls only: saved rolls and coupons keep their discount
+  ROLLS_PER_GAME: 3,                     // rolls per game; the best one is the discount. Games already started keep their saved rolls
   PAST_OFFERS: [22, 26, 28, 30, 36, 45, 50],   // from earlier tables; kept so the Dashboard still counts those coupons
 
   BRANCHES: [
@@ -54,7 +55,7 @@ const CONFIG = {
 
 const SHEETS = {
   PARTICIPANTS: { name: 'Participants', headers: ['Customer_ID', 'Registered_At', 'Updated_At', 'Full_Name', 'Country_Code', 'Mobile', 'Normalized_Mobile', 'City', 'PINCODE', 'State', 'Country', 'Birthday', 'Anniversary', 'Terms_Accepted_At', 'Marketing_Consent', 'Campaign_ID', 'Source', 'Game_ID', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Rolled_At', 'Coupon_Code', 'Coupon_Issue_Date', 'Coupon_Expiry_Date', 'Coupon_Status', 'Online_QR_ID', 'Online_Token_Hash', 'Store_QR_ID', 'Store_Token_Hash', 'Online_Claim_Status', 'Store_Visit_Status', 'Visited_At', 'Redeemed_At', 'Redeemed_By', 'Referral_Code', 'Referred_By_Code', 'Referred_By_Customer_ID', 'Referred_By_Name', 'Referred_By_Mobile'] },
-  ROLLS: { name: 'Guest_Rolls', headers: ['Roll_ID', 'Rolled_At', 'Campaign_ID', 'Player_Hash', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Status', 'Claimed_At', 'Customer_ID', 'Coupon_Code', 'Source'] },
+  ROLLS: { name: 'Guest_Rolls', headers: ['Roll_ID', 'Rolled_At', 'Campaign_ID', 'Player_Hash', 'Dice_1', 'Dice_2', 'Dice_Total', 'Offer_Percent', 'Is_Jackpot', 'Status', 'Claimed_At', 'Customer_ID', 'Coupon_Code', 'Source', 'All_Rolls', 'Rolls_Used'] },
   ONLINE: { name: 'Online_Claims', headers: ['Online_Claim_ID', 'Submitted_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'PINCODE', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Product_Interest', 'Contact_Method', 'Preferred_Date', 'Preferred_Time', 'Notes', 'Claim_Status', 'Lead_Status', 'Assigned_To', 'Follow_Up_Notes'] },
   STORE: { name: 'Store_Visits', headers: ['Appointment_ID', 'Booked_At', 'Updated_At', 'Customer_ID', 'Full_Name', 'Mobile', 'City', 'Coupon_Code', 'Offer_Percent', 'Coupon_Expiry_Date', 'Branch_ID', 'Branch', 'Branch_City', 'Appointment_Date', 'Appointment_Time', 'Product_Interest', 'Notes', 'Appointment_Status', 'Reschedule_Count', 'Visit_ID', 'Visited_At', 'Checked_In_By', 'Assigned_To', 'Follow_Up_Notes'] },
   REDEMPTIONS: { name: 'Redemptions', headers: ['Redemption_ID', 'Redeemed_At', 'Coupon_Code', 'Customer_ID', 'Full_Name', 'Mobile', 'Offer_Percent', 'Channel', 'Branch', 'Invoice_No', 'Jewellery_Category', 'Salesperson', 'Original_Making_Charges', 'Discount_Amount', 'Final_Making_Charges', 'Invoice_Value', 'Redeemed_By', 'Scan_ID'] },
@@ -110,6 +111,7 @@ function actConfig_() {
 function publicConfig_() {
   return {
     playFirst: playFirst_(),   // true: roll, then form (guestRoll → claimReward). false: form, then roll (register → roll)
+    rollsPerGame: CONFIG.ROLLS_PER_GAME,
     campaignId: CONFIG.CAMPAIGN_ID, campaignName: CONFIG.CAMPAIGN_NAME,
     active: campaignOpen_(), offerTable: CONFIG.OFFER_TABLE, branches: CONFIG.BRANCHES,
     storeSlots: CONFIG.STORE_SLOTS, bookingDaysAhead: CONFIG.BOOKING_DAYS_AHEAD, closedWeekdays: CONFIG.CLOSED_WEEKDAYS,
@@ -204,40 +206,78 @@ function playerHash_(p) {
 }
 function guestRollFor_(hash) { return inCampaign_(findRows_(SHEETS.ROLLS, 'Player_Hash', hash)); }
 /** All a guest may see: dice and discount. NEVER add a coupon code, QR token, session or customer detail here. */
-function publicGuestRoll_(r) {
-  return { dice: [Number(r.Dice_1), Number(r.Dice_2)], total: Number(r.Dice_Total), offer: Number(r.Offer_Percent), jackpot: r.Is_Jackpot === 'YES' };
+function publicRoll_(r) {
+  return { dice: [r.d1, r.d2], total: r.d1 + r.d2, offer: r.offer, jackpot: r.d1 === 6 && r.d2 === 6 };
 }
 
-/** Public: roll before giving any details. One roll per device key; a repeat returns the same roll. Issues no coupon. */
+/* ---------- several rolls per game, best one wins ---------- */
+function newRolls_(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const d1 = secureDie_(), d2 = secureDie_();
+    out.push({ d1: d1, d2: d2, offer: offerFor_(d1, d2) });
+  }
+  return out;
+}
+/** The highest discount. If two are equal, the earlier roll. */
+function bestRoll_(rolls) { return rolls.reduce(function (best, r) { return r.offer > best.offer ? r : best; }); }
+/** e.g. "3+4=27%, 6+5=37%". The discount is saved with each roll, so a later OFFER_TABLE change doesn't affect it. */
+function rollsText_(rolls) { return rolls.map(function (r) { return r.d1 + '+' + r.d2 + '=' + r.offer + '%'; }).join(', '); }
+/** A game's saved rolls, in order. Games from before ROLLS_PER_GAME have no All_Rolls: their one roll is in the dice columns. */
+function savedRolls_(row) {
+  const out = [], re = /([1-6])\+([1-6])=(\d+)%/g;
+  let m;
+  while ((m = re.exec(row.All_Rolls || ''))) out.push({ d1: Number(m[1]), d2: Number(m[2]), offer: Number(m[3]) });
+  return out.length ? out : [{ d1: Number(row.Dice_1), d2: Number(row.Dice_2), offer: Number(row.Offer_Percent) }];
+}
+function diceColumns_(r) {
+  return { Dice_1: r.d1, Dice_2: r.d2, Dice_Total: r.d1 + r.d2, Offer_Percent: r.offer, Is_Jackpot: (r.d1 === 6 && r.d2 === 6) ? 'YES' : 'NO' };
+}
+
+/**
+ * Public: play before giving any details. One game per device key, and a repeat returns the same game. Issues no coupon.
+ * All the game's rolls are made and saved together, then the site throws them one by one. So later rolls need no
+ * request, and a lost reply can't give extra rolls. Knowing them early is no help: customers may use every roll, and
+ * the best one counts. The dice columns show the first roll until the claim, then the winning one.
+ * `roll` (the first roll) is for older pages, which have one roll.
+ */
 function actGuestRoll_(p) {
   if (!campaignOpen_()) fail_('This campaign is not active right now.', 'CLOSED');
   const hash = playerHash_(p);
   const reply = function (r, existing) {
     if (r.Status === 'CLAIMED') fail_('This roll has already been claimed.', 'ROLL_USED');
-    return { roll: publicGuestRoll_(r), existing: existing };
+    const rolls = savedRolls_(r).map(publicRoll_);
+    return { roll: rolls[0], rolls: rolls, existing: existing };
   };
   const pre = guestRollFor_(hash);
-  if (pre) return reply(pre, true);
-  if (!playFirst_()) fail_('Please enter your details to play.', 'FORM_FIRST');   // no new rolls without the form
+  if (pre && (pre.All_Rolls || pre.Status === 'CLAIMED')) return reply(pre, true);
+  if (!pre && !playFirst_()) fail_('Please enter your details to play.', 'FORM_FIRST');   // no new rolls without the form
   // Protects the Sheet from bots (per calendar minute).
   rateLimit_('groll:' + Math.floor(Date.now() / 60000), 600, 120, 'We are very busy right now. Please try again in a minute.');
   return withLock_(function () {
     const again = guestRollFor_(hash);   // re-check inside the lock
-    if (again) return reply(again, true);
-    const d1 = secureDie_(), d2 = secureDie_();
-    const row = {
+    if (again) {
+      if (!again.All_Rolls && again.Status !== 'CLAIMED') {   // a single roll from before ROLLS_PER_GAME: keep it and add the others
+        again.All_Rolls = rollsText_(savedRolls_(again).concat(newRolls_(CONFIG.ROLLS_PER_GAME - 1)));
+        writeRow_(sheet_(SHEETS.ROLLS), again._row, again);
+      }
+      return reply(again, true);
+    }
+    const rolls = newRolls_(CONFIG.ROLLS_PER_GAME);
+    const row = Object.assign({
       Roll_ID: 'GR-' + pad_(nextSeq_('GUEST_ROLL', 1), 6), Rolled_At: nowStr_(), Campaign_ID: CONFIG.CAMPAIGN_ID, Player_Hash: hash,
-      Dice_1: d1, Dice_2: d2, Dice_Total: d1 + d2, Offer_Percent: offerFor_(d1, d2), Is_Jackpot: (d1 === 6 && d2 === 6) ? 'YES' : 'NO',
-      Status: 'UNCLAIMED', Source: cleanText_(p.source, 40) || CONFIG.SOURCE
-    };
+      Status: 'UNCLAIMED', Source: cleanText_(p.source, 40) || CONFIG.SOURCE, All_Rolls: rollsText_(rolls)
+    }, diceColumns_(rolls[0]));
     appendRow_(sheet_(SHEETS.ROLLS), row);
     return reply(row, false);
   });
 }
 
 /**
- * Public: the form after the roll. Validates the details, then issues the coupon and QR tokens for the saved roll.
- * The dice always come from Guest_Rolls, never from the browser. One coupon per roll and one per mobile number.
+ * Public: the form after the rolls. Validates the details, then issues the coupon and QR tokens for the best saved roll.
+ * The dice always come from Guest_Rolls, never from the browser. One coupon per game and one per mobile number.
+ * `rolls` is how many rolls the customer threw (1 if missing), so the coupon matches the best one they saw.
+ * Sending a higher number gains nothing: every customer may use all their rolls.
  * Participants.Game_ID = Roll_ID is the source of truth for "claimed", so a half-finished request can't issue two coupons.
  */
 function actClaimReward_(p) {
@@ -270,11 +310,14 @@ function actClaimReward_(p) {
     const owner = claimedBy(r);
     if (owner) return { row: owner, existing: true };
     const d = draftParticipant_(v, referrer);
-    issueCoupon_(d.row, Number(r.Dice_1), Number(r.Dice_2), r.Roll_ID, r.Rolled_At, Number(r.Offer_Percent));
+    const saved = savedRolls_(r);
+    const used = Math.min(saved.length, Math.max(1, Math.floor(Number(p.rolls)) || 1));
+    const best = bestRoll_(saved.slice(0, used));
+    issueCoupon_(d.row, best.d1, best.d2, r.Roll_ID, r.Rolled_At, best.offer);
     saveParticipant_(d, v, referrer);
-    Object.assign(r, { Status: 'CLAIMED', Claimed_At: nowStr_(), Customer_ID: d.row.Customer_ID, Coupon_Code: d.row.Coupon_Code });
+    Object.assign(r, diceColumns_(best), { All_Rolls: rollsText_(saved), Rolls_Used: used, Status: 'CLAIMED', Claimed_At: nowStr_(), Customer_ID: d.row.Customer_ID, Coupon_Code: d.row.Coupon_Code });
     writeRow_(sheet_(SHEETS.ROLLS), r._row, r);
-    audit_('CUSTOMER', 'REWARD_CLAIMED', d.row.Customer_ID, r.Roll_ID + ' → ' + d.row.Coupon_Code + ' | ' + d.row.Offer_Percent + '%');
+    audit_('CUSTOMER', 'REWARD_CLAIMED', d.row.Customer_ID, r.Roll_ID + ' → ' + d.row.Coupon_Code + ' | ' + d.row.Offer_Percent + '% | rolls: ' + rollsText_(saved.slice(0, used)));
     return { row: d.row, existing: false };
   });
   return reply(out.row, out.existing);
@@ -319,7 +362,7 @@ function actRoll_(p) {
   // Outside the lock: unknown sessions and repeat rolls never wait for the lock.
   const pre = participantById_(customerId);
   if (!pre) fail_('Please register before rolling.', 'NO_SESSION');
-  if (pre.Game_ID) return { result: buildResult_(pre), existing: true };   // one roll per mobile per campaign
+  if (pre.Game_ID) return { result: buildResult_(pre), existing: true };   // one game per mobile per campaign
 
   const out = withLock_(function () {
     const sh = sheet_(SHEETS.PARTICIPANTS);
@@ -327,13 +370,14 @@ function actRoll_(p) {
     if (!row) fail_('Please register before rolling.', 'NO_SESSION');
     if (row.Game_ID) return { row: row, existing: true };
 
-    const d1 = secureDie_(), d2 = secureDie_();
-    issueCoupon_(row, d1, d2);
+    // The coupon is for the best roll straight away. `rolls` lets the site throw them all before showing it.
+    const rolls = newRolls_(CONFIG.ROLLS_PER_GAME), best = bestRoll_(rolls);
+    issueCoupon_(row, best.d1, best.d2, '', '', best.offer);
     writeRow_(sh, row._row, row);
-    audit_('CUSTOMER', 'GAME_COMPLETED', row.Customer_ID, row.Coupon_Code + ' | ' + d1 + '+' + d2 + '=' + row.Dice_Total + ' → ' + row.Offer_Percent + '%');
-    return { row: row, existing: false };
+    audit_('CUSTOMER', 'GAME_COMPLETED', row.Customer_ID, row.Coupon_Code + ' | rolls: ' + rollsText_(rolls) + ' → ' + row.Offer_Percent + '%');
+    return { row: row, existing: false, rolls: rolls.map(publicRoll_) };
   });
-  return { result: buildResult_(out.row), existing: out.existing };
+  return Object.assign({ result: buildResult_(out.row), existing: out.existing }, out.rolls ? { rolls: out.rolls } : {});
 }
 
 function actResolve_(p) {

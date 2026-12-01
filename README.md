@@ -5,7 +5,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
 | Piece | Technology | Why |
 |---|---|---|
 | Customer site + staff portal | Vite, vanilla JS, Three.js (PBR rendering), cannon-es (physics) | Fast first load, 60 fps on phones, works in the WhatsApp/Instagram in-app browsers |
-| Backend + database | Google Apps Script bound to a Google Sheet | Data is in Sheets for your team; `LockService` makes "one roll per phone" and "one redemption per coupon" race-proof; no server bill |
+| Backend + database | Google Apps Script bound to a Google Sheet | Data is in Sheets for your team; `LockService` makes "one game per phone number" and "one redemption per coupon" race-proof; no server bill |
 | Hosting | Vercel (builds from GitHub `main`; settings and security headers in `vercel.json`) | Free and fast, with HTTPS by default |
 
 ---
@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-2","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-3","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -103,7 +103,7 @@ Then:
 
 **Home slideshow:** the pictures are the files named `1`, `2` and `3` in `public/brand` (3:4 portraits). To replace one, delete the old file, add the new one with the same name (`.jpg`, `.jpeg`, `.png`, `.webp` or `.avif`) and push. The build fails if a picture is missing or two files have the same name. To change how long each one stays on screen, edit `seconds` in `src/slideshow.config.js` (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. The same file sets each picture's transition (`silk`, `facets`, `dust` or `fade`), description and glints.
 
-**Customer journey:** invitation link → welcome (a slideshow of three campaign posters), with a live dice demo and **Play now** on the same screen → 3D dice, with no form → their discount → **Avail this discount** → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
+**Customer journey:** invitation link → welcome (a slideshow of three campaign posters), with a live dice demo and **Play now** on the same screen → 3D dice, with no form: up to 3 rolls, and the best one is their discount → **Avail this discount** (after any roll; this ends the game) → form (name, mobile with +91 default, city, PIN code; birthday and anniversary optional) → coupon code and two QR codes → online enquiry *or* store booking.
 
 **Discount table** (server-side; the browser can't influence it):
 
@@ -115,7 +115,9 @@ Table changes apply only to new rolls. Rolls already made, claimed or not, and i
 
 **How the dice land on the server's result:** the server rolls first, using a cryptographically secure random source, and saves the result. The phone then runs a full physics simulation of your throw, with gravity, bounces, friction, and dice hitting each other and the gold rim. It checks the trajectory, rejecting any where a die rests on an edge, hits an invisible wall or ends against the rim. Once a good trajectory is found, it relabels the cube's faces before the throw starts, so the face that physically lands on top is the official result. What you see is genuine physics, and the numbers never change after landing. All 36 combinations are verified in tests. Sounds and phone vibrations are driven by the actual collisions.
 
-**Fun rolls:** after the real roll, players can keep rolling just for fun ("Roll again for fun"). These rolls are random, stay on the phone and never touch the server, so the reward from the first roll never changes. The page says so right under the button.
+**Three rolls:** the server makes and saves a game's 3 rolls together, so refreshing or retrying never gives extra rolls. The coupon uses the best of the rolls the customer threw. In `Guest_Rolls`, `All_Rolls` lists all 3 and `Rolls_Used` shows how many were thrown. **Until a game is claimed, `All_Rolls` can include rolls the customer hasn't thrown yet.** Unclaimed games that started with one roll keep it and get 2 more. To change the number, edit `ROLLS_PER_GAME` in `Code.gs` and deploy a new version. Games already started keep the rolls saved for them.
+
+**Fun rolls:** after claiming, players can keep rolling just for fun ("Roll again for fun"). These rolls are random, stay on the phone and never touch the server, so the reward never changes. The page says so right under the button.
 
 **QR codes:** each reward gets two different 32-character random tokens, one for *Online Claim* and one for *Store Visit*. Only SHA-256 hashes are stored in the sheet, and the QR codes contain no personal data. They are identical on every refresh, and the Store QR always points to the latest appointment, even after rescheduling.
 

@@ -248,10 +248,10 @@ ok(call('claimReward', { ...form, player: key('z') }).code === 'NO_ROLL', 'no cl
 const rowsBefore = PP().length, seqBefore = rt.state.props.SEQ_COUPON;
 const g1 = call('guestRoll', { player: key('a'), dice: [6, 6], offer: 50 });
 ok(g1.ok && !g1.existing && g1.roll.offer === expected[g1.roll.dice[0] + g1.roll.dice[1]], 'guest can roll without any details');
-ok(Object.keys(g1).sort().join() === 'existing,ok,roll' && Object.keys(g1.roll).sort().join() === 'dice,jackpot,offer,total', 'guest roll returns ONLY dice, total, offer and jackpot');
+ok(Object.keys(g1).sort().join() === 'existing,ok,roll,rolls' && [g1.roll, ...g1.rolls].every((x) => Object.keys(x).sort().join() === 'dice,jackpot,offer,total'), 'guest rolls return ONLY dice, total, offer and jackpot');
 ok(PP().length === rowsBefore && rt.state.props.SEQ_COUPON === seqBefore, 'no customer row and no coupon exist before the form');
 const g2 = call('guestRoll', { player: key('a') });
-ok(g2.existing && JSON.stringify(g2.roll) === JSON.stringify(g1.roll) && GR().length === 2, 'rolling again on the same device returns the same roll');
+ok(g2.existing && JSON.stringify([g2.roll, g2.rolls]) === JSON.stringify([g1.roll, g1.rolls]) && GR().length === 2, 'rolling again on the same device returns the same roll');
 ok(!JSON.stringify(GR()).includes(key('a')), 'the device key itself is never stored');
 ['name', 'phone', 'city', 'pincode'].forEach((f) => {
   const r = call('claimReward', { ...form, [f]: '', player: key('a') });
@@ -293,13 +293,79 @@ rt.CONFIG.CAMPAIGN_ACTIVE = true;
 section('Changing the discount table keeps discounts already won');
 call('guestRoll', { player: key('p') });
 const oldRoll = GR()[GR().length - 1];
-Object.entries({ Dice_1: '5', Dice_2: '6', Dice_Total: '11', Offer_Percent: '45', Is_Jackpot: 'NO' }).forEach(([k, v]) => { oldRoll[GR()[0].indexOf(k)] = v; });   // rolled under the old table
+Object.entries({ Dice_1: '5', Dice_2: '6', Dice_Total: '11', Offer_Percent: '45', Is_Jackpot: 'NO', All_Rolls: '' }).forEach(([k, v]) => { oldRoll[GR()[0].indexOf(k)] = v; });   // rolled under the old table
 ok(rt.offerFor_(5, 6) === 37 && call('guestRoll', { player: key('p') }).roll.offer === 45, 'an unclaimed roll still shows its 45%, although 11 now gives 37%');
-const kept = call('claimReward', { ...form, phone: '9811100008', player: key('p'), offer: 50 });
+const kept = call('claimReward', { ...form, phone: '9811100008', player: key('p'), offer: 50, rolls: 3 });
 ok(kept.ok && kept.result.offer === 45 && col(PP()[PP().length - 1], 'Offer_Percent') === '45', 'claiming it gives a 45% coupon, not 37% (and not 50% sent by the browser)');
 ok(call('restore', { session: kept.session }).result.offer === 45 && call('resolve', { token: kept.result.storeToken }).reward.offer === 45, 'a coupon already issued keeps its discount');
 const dash = sheet('Dashboard').map((r) => String(r[0])).filter((v) => /% OFF$/.test(v)).map((v) => parseInt(v, 10));
 ok(dash.join() === '20,21,22,23,24,25,26,27,28,29,30,31,33,36,37,40,45,50', 'Dashboard counts new and earlier discounts, each once');
+
+section('Three rolls, best one wins');
+const gset = (row, o) => Object.entries(o).forEach(([k, v]) => { row[GR()[0].indexOf(k)] = v; });
+const lastGame = () => GR()[GR().length - 1];
+ok(call('config', {}).config.rollsPerGame === 3, 'config tells the site there are 3 rolls');
+const t1 = call('guestRoll', { player: key('q') }), gamesNow = GR().length;
+ok(t1.rolls.length === 3 && JSON.stringify(t1.rolls[0]) === JSON.stringify(t1.roll), '3 rolls, and `roll` is the first one (for older pages)');
+ok(t1.rolls.every((x) => x.offer === expected[x.dice[0] + x.dice[1]] && x.total === x.dice[0] + x.dice[1] && x.jackpot === (x.total === 12)), 'every roll has the right total, discount and jackpot');
+for (let i = 0; i < 5; i++) call('guestRoll', { player: key('q') });
+ok(JSON.stringify(call('guestRoll', { player: key('q') }).rolls) === JSON.stringify(t1.rolls) && GR().length === gamesNow, 'asking again never gives more or different rolls');
+ok(gcol(lastGame(), 'Offer_Percent') === String(t1.rolls[0].offer) || Number(gcol(lastGame(), 'Offer_Percent')) === t1.rolls[0].offer, 'until the claim, the dice columns show the first roll');
+
+let nextPhone = 9822200001, nextKey = 0;
+/** A new game with these saved rolls, claimed after throwing `rolls` of them. */
+const play = (text, extra) => {
+  const player = 'game' + String(++nextKey).padStart(40, '0'), phone = String(nextPhone++);
+  call('guestRoll', { player });
+  gset(lastGame(), { All_Rolls: text });
+  const claim = (more) => call('claimReward', { ...form, phone, player, ...extra, ...more });
+  return { player, phone, claim, res: claim(), row: GR().length - 1 };
+};
+const won = (x) => x.res.ok && x.res.result.dice.join('+') + '=' + x.res.result.offer;
+const A = '1+1=20%, 6+5=37%, 3+4=27%';
+ok(won(play(A, { rolls: 3 })) === '6+5=37', 'after 3 rolls, the best (2nd) wins');
+ok(won(play('6+5=37%, 1+1=20%, 3+4=27%', { rolls: 3 })) === '6+5=37', 'the best can be the 1st');
+const third = play('1+1=20%, 3+4=27%, 6+6=40%', { rolls: 3 });
+ok(won(third) === '6+6=40' && third.res.result.jackpot === true, 'the best can be the 3rd, and a double six is the jackpot');
+ok(won(play('2+6=29%, 6+2=29%, 4+4=29%', { rolls: 3 })) === '2+6=29', 'equal discounts: the earlier roll counts');
+ok(won(play(A, { rolls: 1 })) === '1+1=20' && won(play(A, {})) === '1+1=20', 'claiming after 1 roll (or from an older page) uses only that roll');
+ok(won(play('1+1=20%, 3+4=27%, 6+6=40%', { rolls: 2 })) === '3+4=27', 'claiming after 2 rolls uses the better of those two');
+['9', 99, 1e9].forEach((n) => ok(won(play(A, { rolls: n })) === '6+5=37', `rolls: ${n} counts as 3`));
+[0, -5, 'x', null, {}, 0.5].forEach((n) => ok(won(play(A, { rolls: n })) === '1+1=20', `rolls: ${JSON.stringify(n)} counts as 1`));
+ok(won(play(A, { rolls: [6, 6], dice: [6, 6], offer: 40, All_Rolls: '6+6=40%' })) === '1+1=20', 'rolls or discounts made up by the browser are ignored');
+ok(won(play('5+6=45%, 6+6=40%, 1+1=20%', { rolls: 3 })) === '5+6=45', 'each roll keeps its saved discount, even if a later table gives less');
+
+const sv = play(A, { rolls: 2 }), svRow = GR()[sv.row], custRow = PP()[PP().length - 1];
+ok(gcol(svRow, 'All_Rolls') === A && Number(gcol(svRow, 'Rolls_Used')) === 2 && Number(gcol(svRow, 'Dice_Total')) === 11 && Number(gcol(svRow, 'Offer_Percent')) === 37, 'Guest_Rolls records every roll, how many were used, and the winning dice');
+ok(Number(col(custRow, 'Dice_Total')) === 11 && Number(col(custRow, 'Offer_Percent')) === 37 && col(custRow, 'Game_ID') === gcol(svRow, 'Roll_ID'), 'the customer row has the winning dice and the same game ID');
+const gamesRows = PP().length, re = sv.claim({ rolls: 3 });
+ok(re.ok && re.existing && re.result.couponCode === sv.res.result.couponCode && re.result.offer === 37 && PP().length === gamesRows, 'a retry returns the same coupon, whatever number of rolls it sends');
+const up = play('1+1=20%, 3+4=27%, 6+6=40%', { rolls: 1 });
+ok(up.res.result.offer === 20 && up.claim({ rolls: 3 }).result.offer === 20, 'a coupon already issued cannot be improved with more rolls');
+gset(GR()[up.row], { Status: 'UNCLAIMED' });   // stopped after the customer row was written
+ok(up.claim({ rolls: 3 }).result.offer === 20 && call('claimReward', { ...form, phone: '9822299999', player: up.player, rolls: 3 }).code === 'ROLL_USED', 'nor after a half-finished claim, and no other number can use the game');
+ok(call('guestRoll', { player: sv.player }).code === 'ROLL_USED', 'no more rolls after the claim');
+ok(sheet('Audit_Log').some((x) => x[2] === 'REWARD_CLAIMED' && /37% \| rolls: 1\+1=20%, 6\+5=37%$/.test(x[4])), 'the audit log lists the rolls used');
+
+section('A single roll from before this change');
+const single = (k, o) => { call('guestRoll', { player: key(k) }); gset(lastGame(), { Dice_1: '3', Dice_2: '4', Dice_Total: '7', Offer_Percent: '30', Is_Jackpot: 'NO', All_Rolls: '', ...o }); return lastGame(); };
+const sg = single('r'), sgGames = GR().length;
+const topped = call('guestRoll', { player: key('r') });
+ok(topped.existing && topped.roll.offer === 30 && topped.rolls.length === 3 && topped.rolls[0].offer === 30 && GR().length === sgGames, 'it keeps its discount and gets 2 more rolls, in the same row');
+ok(JSON.stringify(call('guestRoll', { player: key('r') }).rolls) === JSON.stringify(topped.rolls) && /^3\+4=30%, /.test(gcol(sg, 'All_Rolls')), 'only once');
+single('s');
+const direct = call('claimReward', { ...form, phone: '9822300001', player: key('s'), rolls: 3 });
+ok(direct.ok && direct.result.offer === 30 && direct.result.dice.join() === '3,4', 'it can be claimed without more rolls');
+single('t', { Status: 'CLAIMED' });
+ok(call('guestRoll', { player: key('t') }).code === 'ROLL_USED' && gcol(lastGame(), 'All_Rolls') === '', 'a claimed one gets no more rolls');
+const oldSheet = createGasRuntime(src); oldSheet.setup();
+oldSheet.handleRequest_('guestRoll', { player: key('u') });
+oldSheet.state.sheets.Guest_Rolls = oldSheet.state.sheets.Guest_Rolls.map((x) => x.slice(0, 14));   // the sheet as it is live today
+const newExec = createGasRuntime(src, { load: () => JSON.parse(JSON.stringify(oldSheet.state)), save: () => {} });
+const onOld = newExec.handleRequest_('guestRoll', { player: key('u') }), liveGR = newExec.state.sheets.Guest_Rolls;
+ok(onOld.ok && onOld.rolls.length === 3 && liveGR[0].slice(-2).join() === 'All_Rolls,Rolls_Used' && liveGR.length === 2, 'the new columns are added to the end of the live sheet automatically');
+const oldClaim = newExec.handleRequest_('claimReward', { ...form, player: key('u'), rolls: 3 });
+ok(oldClaim.ok && oldClaim.result.offer === Math.max(...onOld.rolls.map((x) => x.offer)), 'and the best roll can be claimed there');
 
 section('Form-first switch (Script Property FORM_FIRST = YES)');
 const health = () => JSON.parse(rt.doGet().getContent());
@@ -317,6 +383,9 @@ ok(late.ok && late.result.offer === before1.roll.offer, 'and can still be claime
 const ffReg = call('register', { ...form, phone: '9811100007' });
 const ffRoll = call('roll', { session: ffReg.session });
 ok(ffReg.ok && ffRoll.ok && /^MKLD-/.test(ffRoll.result.couponCode), 'form, then roll works');
+ok(ffRoll.rolls.length === 3 && ffRoll.result.offer === Math.max(...ffRoll.rolls.map((x) => x.offer)), 'it also gives 3 rolls, with the coupon for the best one');
+const ffAgain = call('roll', { session: ffReg.session });
+ok(ffAgain.existing && !ffAgain.rolls && ffAgain.result.couponCode === ffRoll.result.couponCode && ffAgain.result.offer === ffRoll.result.offer, 'rolling again returns the same coupon, with no new rolls');
 delete rt.state.props.FORM_FIRST;
 ok(call('config', {}).config.playFirst === true && call('guestRoll', { player: key('e') }).ok, 'removing the property turns play-first back on');
 

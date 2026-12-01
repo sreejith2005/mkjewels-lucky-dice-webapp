@@ -1,5 +1,5 @@
 import './styles/app.css';
-import { api } from './api.js';
+import { api, ApiError } from './api.js';
 import { claimUrl, PUBLIC_URL } from './config.js';
 import { $, $$, esc, toast, copyText, calendar, datePicker, chips, countUp, prettyDate, addDays, istToday, time12, googleCalendarUrl } from './lib/ui.js';
 import { qrCanvas } from './lib/qr.js';
@@ -34,13 +34,15 @@ const OFFERS = { 2: 20, 3: 21, 4: 23, 5: 24, 6: 25, 7: 27, 8: 29, 9: 31, 10: 33,
 
 const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: '', result: null, claim: null, game: null, fun: false, stageMod: null, ref: '',
   player: store.get(PLAYER_KEY), // secret random key of this device's unclaimed roll
-  pending: null,                 // rolled but not claimed: { dice, total, offer, jackpot } only. The coupon does not exist yet
+  pending: null,                 // rolled but not claimed (see makePending): the best roll so far. The coupon does not exist yet
+  again: false,                  // the dice screen is ready for the next roll of the same game
+  series: null,                  // form-first only: { rolls, thrown } while the rolls behind a new coupon are being thrown
   guest: false,                  // the play view is showing a guest game (not S.result)
   checked: false,                // the server has said whether the saved session has a reward
   playFirst: undefined           // false = form-first mode (FORM_FIRST switch) or an older backend: ask for details first
 };
 // Not checked against OFFERS: a roll made under an earlier table keeps its discount (the server's saved roll decides).
-try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && Number.isInteger(p.offer) && p.offer > 0 && p.offer <= 100 && OFFERS[p.total] && p.dice[0] + p.dice[1] === p.total) S.pending = p; } catch (e) { /* none saved */ }
+try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && Number.isInteger(p.offer) && p.offer > 0 && p.offer <= 100 && OFFERS[p.total] && p.dice[0] + p.dice[1] === p.total) S.pending = { ...p, thrown: Array.isArray(p.thrown) && p.thrown.length ? p.thrown : [{ dice: p.dice, total: p.total, offer: p.offer, jackpot: p.jackpot }] }; } catch (e) { /* none saved */ }
 // The reward this device already claimed, as the server last sent it: shown at once, then checked with the server.
 try { const w = JSON.parse(store.get(REWARD_KEY)); if (S.session && w && w.session === S.session && w.result.couponCode && w.result.storeToken) { S.result = w.result; S.firstName = w.firstName || ''; } } catch (e) { /* none saved */ }
 function keepReward() {
@@ -50,7 +52,18 @@ function keepReward() {
 /** A new object each time, so an older server reply still on its way can't undo this change. */
 function updateReward(patch) { S.result = { ...S.result, ...patch }; keepReward(); paintClaimStatus(S.result); }
 /** The claimed reward on screen, if any. */
-const reward = () => (S.guest ? null : S.result);
+const reward = () => (S.guest || S.series ? null : S.result);
+
+/* ---------- several rolls per game: the best one is the discount (the server picks it again at the claim) ---------- */
+const topOffer = () => Math.max(...Object.values(S.config.offerTable || OFFERS));
+/** The best roll so far (the earlier one if equal), every roll thrown, and how many the game has (`of`, if known). */
+const makePending = (thrown, of) => ({ ...thrown.reduce((best, x) => (x.offer > best.offer ? x : best)), thrown, ...(of ? { of } : {}) });
+/** None once nothing can beat the best roll, or once the form has been sent (`sent`: the coupon may already exist). */
+const rollsLeft = (p) => (!p || !p.thrown || p.sent || p.offer >= topOffer() ? 0 : Math.max(0, (p.of || rollsPerGame()) - p.thrown.length));
+/** 1 until the server says otherwise, so an older backend never promises more. */
+const rollsPerGame = () => Number(S.config.rollsPerGame) || 1;
+const rollsText = (n) => `${n} ${n === 1 ? 'roll' : 'rolls'} left`;
+function savePending(p) { S.pending = p; store.set(ROLL_KEY, JSON.stringify(p)); }
 /** Saved before the first request, so a retry or refresh gets the same roll. */
 function playerKey() {
   if (!S.player) { S.player = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join(''); store.set(PLAYER_KEY, S.player); }
@@ -62,6 +75,18 @@ function clearRoll() { S.pending = null; S.player = null; guestReq = null; store
  * throw. The result stays hidden (S.pending is not set) until the customer rolls. A repeat returns the same roll.
  */
 let guestReq = null;
+/** The game's next roll. Its rolls came in one reply, so this only asks again if that reply was from an older backend. */
+async function nextGuestRoll() {
+  const player = playerKey(), n = S.pending ? S.pending.thrown.length : 0;
+  let g = await fetchGuestRoll();
+  if (n && !(g.rolls && g.rolls[n])) { guestReq = null; g = await fetchGuestRoll(); }
+  const rolls = g.rolls || [g.roll];
+  if (S.player !== player) throw new ApiError('This game has ended. Please start a new one.', 'ROLL_CHANGED');
+  if (!rolls[n]) throw new ApiError('You have used all your rolls.', 'NO_MORE_ROLLS');
+  // Save it before the throw, so it counts even if they leave. A late reply never removes a roll.
+  if (!S.pending || S.pending.thrown.length <= n) { savePending(makePending(rolls.slice(0, n + 1), g.rolls && g.rolls.length)); paintMyReward(); }
+  return rolls[n];
+}
 function fetchGuestRoll() {
   const player = playerKey();
   if (!guestReq || guestReq.player !== player) {
@@ -160,7 +185,7 @@ const demo = (() => {
   };
 })();
 
-function disposeGame() { if (document.getElementById('howto').open) document.getElementById('howto').close(); if (S.game) { S.game.dispose(); S.game = null; } roll = null; S.rolling = false; S.fun = false; S.funReady = false; funShake = null; shake.stop(); }
+function disposeGame() { if (document.getElementById('howto').open) document.getElementById('howto').close(); if (S.game) { S.game.dispose(); S.game = null; } roll = null; S.rolling = false; S.again = false; S.series = null; S.fun = false; S.funReady = false; funShake = null; shake.stop(); }
 function mountGame() {
   S.game = makeStage($('#stage-play'), 'game');
   wireGame(S.game);
@@ -316,6 +341,7 @@ function buildRegistration({ countryOptions, validatePhone }) {
     $('#reg-error').textContent = '';
     try {
       const claiming = !!S.pending;
+      const thrown = claiming ? S.pending.thrown.length : 0;
       const details = {
         name: $('#f-name').value, cc: phone.cc, phone: phone.national, city: $('#f-city').value, pincode: $('#f-pin').value,
         state: pinMeta.state, country: sel.value === 'IN' ? 'India' : sel.selectedOptions[0].textContent.replace(/\s*\(\+\d+\)$/, ''),
@@ -323,7 +349,9 @@ function buildRegistration({ countryOptions, validatePhone }) {
         source: sourceTag()
       };
       // The server issues the coupon and QR only here, for the roll it saved for this device.
-      const res = claiming ? await api('claimReward', { ...details, player: playerKey() }) : await api('register', details);
+      // No more rolls from here, unless the server clearly refuses: a coupon may exist even if its reply is lost.
+      if (claiming) savePending({ ...S.pending, sent: true });
+      const res = claiming ? await api('claimReward', { ...details, player: playerKey(), rolls: thrown }) : await api('register', details);
       S.session = res.session; S.firstName = res.firstName; S.result = res.result || null; S.checked = true; store.set(SESSION_KEY, res.session); keepReward();
       if (claiming) { clearRoll(); resetRegistration(); }
       haptic(12); sfx.tap();
@@ -333,6 +361,7 @@ function buildRegistration({ countryOptions, validatePhone }) {
         setTimeout(() => $('.reward').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 120);
       }
     } catch (err) {
+      if (S.pending && S.pending.sent && err.code && err.code !== 'NETWORK' && err.code !== 'SERVER') savePending({ ...S.pending, sent: undefined });
       if (err.code === 'ROLL_USED' || err.code === 'NO_ROLL' || err.code === 'BAD_PLAYER') { clearRoll(); goHome(); toast(err.message, 'error'); }
       else if (err.code === 'ALREADY_PLAYED' || err.code === 'PHONE') {
         setErr('phone', err.message); fieldEl('phone').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#f-phone').focus({ preventScroll: true }); haptic(20);
@@ -343,9 +372,10 @@ function buildRegistration({ countryOptions, validatePhone }) {
 
 /** The details form: after the roll (to claim it), or before it when the backend is older. */
 function openForm({ claimFirst = false } = {}) {
-  const p = S.pending;
+  const p = S.pending, left = rollsLeft(p);
   $('#reg-title').textContent = p ? `Claim your ${p.offer}% off` : 'Your details';
   $('#reg-lede').textContent = p && claimFirst ? `Get your ${p.offer}% coupon first. Then you can play with another number.` : p ? 'Fill in your details to get your coupon and QR code.' : 'We need these to issue your coupon.';
+  if (left) $('#reg-lede').textContent += ` You still have ${rollsText(left)}. Go back to use ${left === 1 ? 'it' : 'them'}, or continue to keep ${p.offer}%.`;
   $('.lbl', $('#btn-register')).textContent = p ? 'Get my coupon' : 'Continue to the dice';
   if (!p) resetRegistration();
   formReady().catch(() => {});   // tried again when they submit
@@ -400,8 +430,7 @@ function enterPlay({ returning = false, guest = false } = {}) {
   if (won) revealResult(won, { animate: false, returning });
   else {
     if (guest && S.playFirst !== false) fetchGuestRoll().catch(() => {});
-    $('#play-eyebrow').textContent = 'The golden tray';
-    $('#play-greeting').textContent = !guest && S.firstName ? `Good luck, ${S.firstName}` : 'Your roll';
+    paintReadyTitle();
     $('#btn-roll').disabled = true;
     paintPlayHint();
     showHowTo();
@@ -409,7 +438,7 @@ function enterPlay({ returning = false, guest = false } = {}) {
   const mount = () => {
     if (id !== playRun || current !== 'play') return;
     mountGame();
-    if (won) { S.game.showResult(won.dice); return; }
+    if (won && !S.again) { S.game.showResult(won.dice); S.game.setLocked(!won.couponCode); return; }   // S.again: they tapped Roll again while the dice loaded
     S.game.setLocked(howto.open);
     $('#btn-roll').disabled = false;
     paintPlayHint();
@@ -418,9 +447,34 @@ function enterPlay({ returning = false, guest = false } = {}) {
   if (S.engine) requestAnimationFrame(() => setTimeout(mount)); else loadEngine().then(mount);
 }
 
-/* ================================================================ how-to-roll popup (shown before every roll) */
+/** Title and buttons of the dice screen before a roll. */
+function paintReadyTitle() {
+  const game = S.series ? makePending(S.series.rolls.slice(0, S.series.thrown), S.series.rolls.length) : S.guest ? S.pending : null;
+  const n = game ? game.thrown.length : 0, of = (game && game.of) || rollsPerGame();
+  $('#play-eyebrow').textContent = n ? `Your best so far: ${game.offer}%` : of > 1 ? `Best of ${of} rolls` : 'The golden tray';
+  $('#play-greeting').textContent = of > 1 ? `Roll ${n + 1} of ${of}` : !S.guest && S.firstName ? `Good luck, ${S.firstName}` : 'Your roll';
+  $('#btn-keep').hidden = !(n && S.guest);
+  if (n) $('#btn-keep').textContent = `Keep my ${game.offer}%`;
+}
+/** Clears the tray for the game's next roll. */
+function rollAgain() {
+  if (S.rolling || S.again || current !== 'play' || !(S.series || (S.guest && rollsLeft(S.pending)))) return;
+  S.again = true;
+  if (S.guest) fetchGuestRoll().catch(() => {});   // after a refresh, the saved rolls are fetched again
+  $('#dice-readout').classList.remove('on');
+  playView.dataset.state = 'ready';
+  paintReadyTitle();
+  $('#btn-roll').disabled = !S.game;   // if the dice are still loading, enterPlay() turns it on
+  if (S.game) { S.game.reset(); S.game.setLocked(false); }
+  paintPlayHint();
+  window.scrollTo(0, 0);
+}
+
+/* ================================================================ how-to-roll popup (shown before the first roll) */
 const howto = $('#howto');
+function paintHowToEyebrow() { const n = rollsPerGame(); $('.eyebrow', howto).textContent = n > 1 ? `You get ${n} rolls. Your best one counts.` : 'Before you roll'; }
 function showHowTo() {
+  paintHowToEyebrow();
   const phone = motionSupported() && motionPermission() !== 'denied';
   $$('[data-way="shake"]', howto).forEach((el) => { el.hidden = !phone; });
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -444,7 +498,7 @@ $('#howto-go').addEventListener('click', () => {
 
 let roll = null;
 function startRoll(source, { velocity = null } = {}) {
-  if (S.rolling || (S.guest ? S.pending : S.result) || current !== 'play' || !S.game) return false;
+  if (S.rolling || (!S.again && (S.guest ? S.pending : S.result)) || current !== 'play' || !S.game) return false;
   S.rolling = true;
   const r = roll = { source, velocity, power: 0.55, released: source !== 'shake', minDone: false, res: null, thrown: false };
   playView.dataset.state = 'rolling';
@@ -453,10 +507,9 @@ function startRoll(source, { velocity = null } = {}) {
   S.game.beginAwait(source === 'shake' ? 'shake' : 'auto');
   setHint(source === 'shake' ? 'Keep shaking…' : 'Rolling…');
   setTimeout(() => { r.minDone = true; tryThrow(r); }, source === 'button' ? (reduced ? 200 : 500) : source === 'swipe' ? 200 : 0);
-  (S.guest ? fetchGuestRoll().then((g) => {
-    S.pending = g.roll; store.set(ROLL_KEY, JSON.stringify(g.roll)); paintMyReward();   // keep it even if they leave mid-throw
-    return { result: g.roll };
-  }) : api('roll', { session: S.session }))
+  (S.guest ? nextGuestRoll().then((x) => ({ result: x }))
+    : S.series ? Promise.resolve({ result: S.series.rolls[S.series.thrown] })
+      : api('roll', { session: S.session }))
     .then((res) => { if (roll !== r) return; r.res = res; tryThrow(r); })
     .catch((err) => { if (roll === r) failRoll(err); });
   return true;
@@ -474,29 +527,46 @@ async function tryThrow(r) {
   if (r !== roll || r.thrown || !r.res || !r.released || !r.minDone) return;
   r.thrown = true;
   const res = r.res;
-  if (!S.guest) { S.result = res.result; S.checked = true; keepReward(); }
+  let dice = res.result.dice;
+  if (!S.guest && !S.series) {
+    S.result = res.result; S.checked = true; keepReward();
+    // Form-first: the coupon is already for the best roll, so throw its rolls before showing it.
+    if (res.rolls && res.rolls.length > 1) { S.series = { rolls: res.rolls, thrown: 0 }; dice = res.rolls[0].dice; }
+  }
+  if (S.series) S.series.thrown++;
   if (res.existing) toast('This number has already played. Here is its reward.');
   setHint('');
-  await S.game.throw(res.result.dice, { velocity: r.velocity, power: r.power });
+  await S.game.throw(dice, { velocity: r.velocity, power: r.power });
   if (r !== roll) return;
   await delay(reduced ? 150 : 400);
-  roll = null;
-  revealResult(res.result, { animate: !res.existing });
+  roll = null; S.again = false;
+  let won = S.guest ? S.pending : S.result;
+  if (S.series) {
+    const game = makePending(S.series.rolls.slice(0, S.series.thrown), S.series.rolls.length);
+    if (rollsLeft(game)) won = game; else S.series = null;
+  }
+  revealResult(won, { animate: !res.existing, latest: dice });
 }
 
 function failRoll(err) {
   roll = null;
   S.rolling = false;
   if (S.game) { S.game.cancelAwait(); S.game.setLocked(false); }
+  if (err.code === 'NO_MORE_ROLLS' && S.pending) {
+    S.again = false; savePending({ ...S.pending, of: S.pending.thrown.length });
+    if (S.game) S.game.showResult(S.pending.dice);
+    revealResult(S.pending); toast(err.message); return;
+  }
   playView.dataset.state = 'ready'; $('#btn-roll').disabled = false; setHint(readyHint());
-  if (S.guest && (err.code === 'FORM_FIRST' || err.message === 'Unknown action.')) { S.playFirst = false; clearRoll(); openForm(); return; }   // form-first mode, or an older backend
+  if (S.guest && !S.pending && (err.code === 'FORM_FIRST' || err.message === 'Unknown action.')) { S.playFirst = false; clearRoll(); openForm(); return; }   // form-first mode, or an older backend
   toast(err.message, 'error');
   if (err.code === 'ROLL_USED' || err.code === 'BAD_PLAYER') { clearRoll(); goHome(); }
+  if (err.code === 'ROLL_CHANGED') goHome();
   if (err.code === 'NO_SESSION') { store.del(SESSION_KEY); S.session = null; keepReward(); setTimeout(goHome, 1200); }
 }
 
 /* ================================================================ fun rolls (after the real one) */
-// The reward is fixed by the first, server-decided roll. Extra rolls are local, random and only for fun:
+// The reward is fixed by the server-decided rolls. Fun rolls are local, random and only for fun:
 // they never call the server and never change the coupon.
 let funShake = null;
 function funValues() { const d = () => 1 + Math.floor(Math.random() * 6); return [d(), d()]; }
@@ -525,7 +595,7 @@ async function funRoll(source, { velocity = null } = {}) {
   if (!S.game) { S.fun = false; return; }
   $('#dice-readout').innerHTML = `<span>Fun roll · ${v[0]} + ${v[1]} = <b>${v[0] + v[1]}</b></span>`;
   $('#dice-readout').classList.add('on');
-  $('#fun-note').innerHTML = `Just for fun. Your reward stays <b>${S.result.offer}%</b>, set by your first roll.`;
+  $('#fun-note').innerHTML = `Just for fun. Your reward stays <b>${S.result.offer}%</b>.`;
   $('.lbl', btn).textContent = 'Roll again for fun';
   btn.disabled = false; lockAnother(false); S.fun = false;
   if (v[0] === 6 && v[1] === 6) toast('Double six, just for fun!');
@@ -534,17 +604,24 @@ async function funRoll(source, { velocity = null } = {}) {
 /* ================================================================ reveal */
 const inviteLink = (r) => `${PUBLIC_URL}/${r && r.referralCode ? `?ref=${encodeURIComponent(r.referralCode)}` : ''}`;
 
-function revealResult(r, { animate, returning } = {}) {
-  const unclaimed = !r.couponCode;   // a guest roll: no coupon or QR exists until the form is sent
+/** `latest`: the dice just thrown, if any. They can differ from the best roll, which sets the discount. */
+function revealResult(r, { animate, returning, latest } = {}) {
+  const unclaimed = !r.couponCode;   // the game so far (see makePending): no coupon code or QR is shown yet
+  const thrown = (unclaimed && r.thrown) || [], left = unclaimed ? rollsLeft(r) : 0;
+  const shown = latest || r.dice, last = thrown[thrown.length - 1];
+  const before = latest && thrown.length > 1 ? makePending(thrown.slice(0, -1)).offer : 0;   // best before this throw
+  const beaten = before > 0 && before >= last.offer;   // this throw didn't beat it
   S.rolling = false;
   shake.stop();
   playView.dataset.state = 'won';
   const done = r.status === 'REDEEMED' || r.status === 'EXPIRED';
   $('#play-eyebrow').textContent = returning ? 'Welcome back' : 'Your result';
-  $('#play-greeting').textContent = returning ? `${r.firstName}, here is your reward` : unclaimed ? 'Congratulations' : `Well rolled, ${r.firstName}`;
-  $('#r-eyebrow').textContent = `You rolled ${r.dice[0]} and ${r.dice[1]}`;
+  $('#play-greeting').textContent = returning ? `${r.firstName}, here is your reward` : unclaimed ? (beaten ? `Your best is still ${r.offer}%` : before ? 'Your best roll yet' : 'Congratulations') : `Well rolled, ${r.firstName}`;
+  $('#r-eyebrow').textContent = left && latest ? `Roll ${thrown.length}: you rolled ${shown[0]} and ${shown[1]}`
+    : thrown.length > 1 ? `Best of ${thrown.length} rolls: ${r.dice[0]} and ${r.dice[1]}` : `You rolled ${r.dice[0]} and ${r.dice[1]}`;
+  paintRolls(r, left);
   $('#r-jackpot').hidden = !r.jackpot;
-  $('#dice-readout').innerHTML = `<span>${r.dice[0]} + ${r.dice[1]} = <b>${r.total}</b></span>`;
+  $('#dice-readout').innerHTML = `<span>${shown[0]} + ${shown[1]} = <b>${shown[0] + shown[1]}</b></span>`;
   requestAnimationFrame(() => $('#dice-readout').classList.add('on'));
   $('#r-code').textContent = r.couponCode || '—';
   $('#r-valid').textContent = unclaimed ? '' : r.status === 'REDEEMED' ? 'Redeemed' : r.status === 'EXPIRED' ? `Expired on ${prettyDate(r.expiresOn)}` : `Valid until ${prettyDate(r.expiresOn)}`;
@@ -553,16 +630,18 @@ function revealResult(r, { animate, returning } = {}) {
   $$('[data-claim]').forEach((b) => { b.disabled = done; });
   const offerEl = $('#r-offer');
   if (animate) {
-    countUp(offerEl, 20, r.offer, 1100);
-    if (r.jackpot) { sfx.jackpot(); hapticPattern([30, 60, 30, 60, 80, 100, 160]); confetti(160); }
+    if (beaten) offerEl.textContent = r.offer; else countUp(offerEl, before || 20, r.offer, 1100);
+    if (beaten) { sfx.tap(); haptic(12); }
+    else if (r.jackpot) { sfx.jackpot(); hapticPattern([30, 60, 30, 60, 80, 100, 160]); confetti(160); }
     else { sfx.reveal(); hapticPattern([18, 70, 30]); confetti(70); }
-    setTimeout(() => {
-      const el = $('.reward'), y = el.getBoundingClientRect().top + scrollY - innerHeight * 0.28;
-      if (y > scrollY + 40 && innerWidth < 1024) window.scrollTo({ top: y, behavior: reduced ? 'auto' : 'smooth' });
-    }, 900);
-  } else offerEl.textContent = r.offer;
+    const run = playRun;
+    setTimeout(() => { if (run === playRun && current === 'play' && playView.dataset.state === 'won') scrollToReward(reduced ? 'auto' : 'smooth'); }, 900);
+  } else {
+    offerEl.textContent = r.offer;
+    if (unclaimed) requestAnimationFrame(() => { if (current === 'play' && playView.dataset.state === 'won') scrollToReward('auto'); });   // Roll again and the form must be on screen
+  }
   S.fun = false; S.funReady = false;
-  if (S.game) S.game.setLocked(false);
+  if (S.game) S.game.setLocked(unclaimed);   // Roll again unlocks them
   $('#btn-fun').disabled = false; lockAnother(false); $('.lbl', $('#btn-fun')).textContent = 'Roll again for fun';
   $('#fun-note').innerHTML = `Just for fun. Your <b>${r.offer}%</b> reward is locked in and won't change.`;
   $('#claim-box').hidden = !unclaimed;
@@ -576,6 +655,34 @@ function revealResult(r, { animate, returning } = {}) {
   // The coupon code, QR and claim options stay hidden until the coupon has been downloaded once
   showCoupon(returning || done || store.get(revealKey(r)) === '1', false);
   paintMyReward();
+}
+
+/** Phones: the discount, with the buttons under an unclaimed roll on screen too. Desktop: the discount is at the top. */
+function scrollToReward(behavior) {
+  if (innerWidth >= 1024) { if (scrollY) window.scrollTo({ top: 0, behavior }); return; }
+  const at = (sel, side) => $(sel).getBoundingClientRect()[side] + scrollY;
+  let y = at('.reward', 'top') - innerHeight * 0.28;
+  if (!$('#claim-box').hidden) y = Math.min(Math.max(y, at('#btn-another-claim', 'bottom') + 10 - innerHeight), at('.reward', 'top') - 64);
+  if (Math.abs(y - scrollY) > 8 && (y > scrollY + 40 || !$('#claim-box').hidden)) window.scrollTo({ top: y, behavior });
+}
+
+/** The rolls so far (best one in gold), and the buttons to roll again or claim. */
+function paintRolls(r, left) {
+  const thrown = (!r.couponCode && r.thrown) || [], total = thrown.length + left, best = thrown.findIndex((x) => x.offer === r.offer);
+  const list = $('#r-rolls');
+  list.hidden = total < 2;
+  list.innerHTML = Array.from({ length: total }, (_, i) => {
+    const x = thrown[i], offer = x && Number(x.offer);
+    return x ? `<li class="${i === best ? 'best' : ''}" aria-label="Roll ${i + 1}: ${offer}%${i === best ? ', your best' : ''}">${offer}%</li>` : `<li class="todo" aria-label="Roll ${i + 1}: not rolled yet">–</li>`;
+  }).join('');
+  $('#btn-more').hidden = !left;
+  $('.lbl', $('#btn-more')).textContent = `Roll again (${left} left)`;
+  const claim = $('#btn-claim');
+  claim.hidden = !!S.series;   // form-first: the form is already done
+  claim.className = `btn btn-block ${left ? 'btn-ghost' : 'btn-gold btn-lg'}`;
+  $('#claim-hint').textContent = S.series ? 'Your best roll sets your discount.'
+    : left ? 'Your best roll counts. Availing the discount ends your rolls.'
+      : 'Fill in a short form to get your coupon and QR code. After that, you can play with another number.';
 }
 
 const revealKey = (r) => `mk_ldd_revealed_${r.couponCode}`;
@@ -617,6 +724,8 @@ function paintClaimStatus(r) {
 }
 
 function bindResultActions() {
+  $('#btn-more').addEventListener('click', () => { sfx.tap(); haptic(10); rollAgain(); });
+  $('#btn-keep').addEventListener('click', () => { if (S.rolling) return; sfx.tap(); enterPlay({ guest: true }); });
   $('#btn-claim').addEventListener('click', () => { sfx.tap(); haptic(10); openForm(); });
   $('#reg-back').addEventListener('click', () => { if (S.pending) enterPlay({ guest: true }); else goHome(); });
   $('#btn-fun').addEventListener('click', () => { sfx.tap(); funRoll('button'); });
@@ -844,6 +953,7 @@ const SHEETS = {
       <li>The offer applies <b>only to making charges</b>. It does not apply to the metal value, stones, taxes or the full invoice.</li>
       <li>Your discount is set by the official dice result recorded by MK Jewels: totals of 2 → 20%, 3 → 21%, 4 → 23%, 5 → 24%, 6 → 25%, 7 → 27%, 8 → 29%, 9 → 31%, 10 → 33%, 11 → 37%, and 12 (double six) → 40%.</li>
       <li>Every roll wins at least 20%. The 40% reward applies only to a double six.</li>
+      <li>If the game offers more than one roll, your highest discount from the rolls you use is your reward. Submitting your details ends your rolls.</li>
       <li>One participation per mobile number per campaign. The coupon is issued only after you submit your details.</li>
       <li>The coupon is valid until the expiry date shown on it and can be redeemed once, either online or in store.</li>
       <li>MK Jewels staff will verify the registered mobile number and coupon at redemption.</li>
@@ -1002,6 +1112,16 @@ async function route() {
   hideLoader();
 }
 
+/** The server has said how many rolls a game has: update what's on screen. */
+function paintRollCount() {
+  const n = rollsPerGame();
+  $('.campaign .eyebrow').textContent = n > 1 ? `Lucky Double Dice · Best of ${n} rolls` : 'Lucky Double Dice';
+  paintHowToEyebrow();
+  if (current !== 'play' || S.rolling) return;
+  if (playView.dataset.state === 'ready') paintReadyTitle();
+  else if (S.guest && S.pending) paintRolls(S.pending, rollsLeft(S.pending));
+}
+
 /* ================================================================ boot */
 function boot() {
   progress(40);
@@ -1012,6 +1132,7 @@ function boot() {
     S.config = { ...DEFAULT_CONFIG, ...r.config };
     S.playFirst = !!r.config.playFirst;
     if (!S.playFirst && S.guest && current === 'play' && !S.rolling && !S.pending) openForm();
+    paintRollCount();
   }).catch(() => {});
   progress(70);
   route();   // the first screen never waits for the 3D engine or the form's phone-number data

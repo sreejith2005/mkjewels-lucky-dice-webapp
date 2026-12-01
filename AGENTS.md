@@ -6,7 +6,7 @@ Instructions for AI coding agents and developers. Read this file before changing
 
 **What it is:** a mobile-first campaign web app for MK Jewels (gold and diamond jewellery, since 1999, Mumbai | Ahmedabad). **It's live with real customers.**
 
-1. A customer opens the site, or a friend's invite link (`?ref=CODE`), and **rolls two 3D gold dice straight away, with no form**. They win 20–40% off **making charges**.
+1. A customer opens the site, or a friend's invite link (`?ref=CODE`), and **rolls two 3D gold dice up to 3 times straight away, with no form**. Their **best roll** gives them 20–40% off **making charges**.
 2. **Avail this discount** opens the form. **The server creates the coupon and QR codes only after the form is submitted.** Each mobile number gets one coupon.
 3. They use the coupon online (enquiry) or in a store (appointment). Each route has its own QR code.
 4. Staff scan either QR in the staff portal (`/staff`). **The scan redeems the coupon straight away, once**, with no branch, form or check-in.
@@ -30,7 +30,7 @@ Instructions for AI coding agents and developers. Read this file before changing
 ```bash
 npm install
 npm run dev            # http://localhost:5173, preview mode (no backend needed, section 7)
-npm test               # must pass: 279 backend checks + 30 checks at 20,000 participants + dice physics
+npm test               # must pass: 316 backend checks + 30 checks at 20,000 participants + dice physics
 npm run build          # production build in dist/ (needs VITE_API_URL in .env)
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, caching)
 
@@ -42,15 +42,17 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 
 1. **Only the server decides results.** `secureDie_()` uses a secure UUID with rejection sampling. The browser never chooses dice or discounts, and the server ignores any it sends.
 2. **Discount table** (`CONFIG.OFFER_TABLE`): 2→20, 3→21, 4→23, 5→24, 6→25, 7→27, 8→29, 9→31, 10→33, 11→37, 12→40. Only a double six gives 40%. It applies to **making charges only**.
-   - **A new table applies only to new rolls.** Saved rolls and issued coupons keep their discount. `claimReward` uses the roll's saved `Offer_Percent` and never recalculates it. The site must not check a saved roll against `OFFERS`.
-   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; poster 1 (`public/brand/1`, which needs new artwork) and its `alt` in `src/slideshow.config.js`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
+   - **A new table applies only to new rolls.** Saved rolls and issued coupons keep their discount. `claimReward` uses the discount saved with each roll and never recalculates it. The site must not check a saved roll against `OFFERS`.
+   - If the table changes, update: `OFFER_TABLE` in `Code.gs`; `OFFERS`, the share text and `SHEETS.terms` in `src/main.js`; the headline and both descriptions in `index.html`; poster 3 (`public/brand/3`, which needs new artwork) and its `alt` in `src/slideshow.config.js`; `expected` and the range and top-discount checks in `tests/backend.test.mjs`; `README.md`; and this file. Add dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts older coupons.
 3. **No coupon or QR without the form.** The server enforces this; hiding buttons is never the protection.
-   - `guestRoll` saves the dice in `Guest_Rolls` and returns only `{dice, total, offer, jackpot}` plus `existing`. It never returns a coupon code, token, session or ID.
-   - `claimReward` checks the whole form, then issues the coupon under the lock for the **saved** roll.
-   - Each device key gets one roll (`mk_ldd_player` in `localStorage`; the server stores only its hash). Repeats return the same roll.
-   - Each roll gets one coupon. `Participants.Game_ID` = `Roll_ID` is the source of truth. A retry with the same number returns the same coupon; another number gets `ROLL_USED`.
-   - Known limit: private mode or cleared data allows a new unclaimed roll. Each number still gets only one coupon.
-4. **Never offer a new roll while one is unclaimed**, or people could keep rolling for 40%. In that case, "Play with another number" opens the form for the unclaimed roll.
+   - `guestRoll` saves the game's rolls in `Guest_Rolls` and returns only `rolls` and `roll` (the first one, for older pages), each with just `{dice, total, offer, jackpot}`, plus `existing`. It never returns a coupon code, token, session or ID.
+   - `claimReward` checks the whole form, then issues the coupon under the lock for the **best saved roll** among those the customer threw.
+   - Each device key gets **one game of up to 3 rolls** (`CONFIG.ROLLS_PER_GAME`; `mk_ldd_player` in `localStorage`; the server stores only its hash). **All its rolls are made and saved together** in `All_Rolls`, each with its discount (`3+4=27%, 6+5=37%, …`). Repeats return the same rolls, so retries never give extra rolls, and rolls 2 and 3 need no request. Knowing them early is no advantage, because every customer may use them all.
+   - `claimReward` gets `rolls`, the number thrown (1 if missing or invalid, never more than were saved), and picks the best of those. If two are equal, the earlier one counts. So the coupon matches what the customer saw. **This count is the only thing about the result that the server accepts from the browser.** A coupon never changes after it's issued.
+   - A single unclaimed roll from before this change (blank `All_Rolls`) keeps its discount and gets the missing rolls the next time `guestRoll` is called.
+   - Each game gets one coupon. `Participants.Game_ID` = `Roll_ID` (the game's ID) is the source of truth. A retry with the same number returns the same coupon; another number gets `ROLL_USED`. In `Guest_Rolls`, the dice columns show the first roll until the claim, then the winning roll. `Rolls_Used` is how many were thrown.
+   - Known limit: private mode or cleared data allows a new unclaimed game. Each number still gets only one coupon.
+4. **Never offer a new game while one is unclaimed**, or people could keep rolling for 40%. The only extra rolls are the ones left in the current game. In that case, "Play with another number" opens the form for the unclaimed roll.
 5. **One coupon per mobile number (country code + number) per campaign.** A number that already has a coupon gets `ALREADY_PLAYED`, and its coupon is never shown. A number that registered but never rolled can register or claim. Repeating `roll` in the same session returns the same result.
 6. **One redemption per coupon**, across online and in-store. Customer, coupon, booking and redemption changes must be made inside `withLock_()`. Audit and error log rows may be written outside it.
 7. **Only signed-in staff can redeem.** Opening a QR link (`resolve`) and `staffLookup` never change a coupon. In the staff portal:
@@ -65,6 +67,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 12. **No secrets in frontend code.** `SECRET` is created in Script Properties.
 
 ### Client decisions (don't undo without asking)
+- **Customers get up to 3 rolls, and their best one counts.** They can stop and claim after any roll, which ends the game. The game also ends when nothing can beat their best roll (40%).
 - **Play first, form later** is the default. Form-first must keep working as a fallback (section 6).
 - **No Jiyo Saj Ke branding** in pages, the tray, coupons or public file names.
 - **No "tap to enter" screen.** A slideshow of three posters replaced the home page film, so there's no film or film sound.
@@ -144,25 +147,28 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Sound and vibration:** create sounds in `audio.js` (no audio files), and play them only after a user action. Dice should make short, dry knocks, never bell-like ringing. Use only `haptic()` and `hapticPattern()` for vibration.
 
 ### Customer screens
-- **Unclaimed roll:** stored in `S.pending` (`mk_ldd_roll`), never in `S.result`. `S.guest` means the play screen is showing a guest game. There, use `reward()`, not `S.result`.
-- **After a roll:** only the discount, **Avail this discount** and **Play with another number** are offered (plus the link home and the terms). Fun rolls appear after claiming.
+- **Unclaimed game:** stored in `S.pending` (`mk_ldd_roll`, built by `makePending`), never in `S.result`. It holds the best roll so far, plus `thrown` (the rolls thrown), `of` (how many the game has, if known) and `sent`. **Only rolls already thrown go in it.** `S.guest` means the play screen is showing a guest game. There, use `reward()`, not `S.result`.
+- **After a roll:** show the best discount so far, all the rolls (best one in gold), **Roll again (n left)**, **Avail this discount** and **Play with another number** (plus the link home and the terms). With no rolls left, Avail is the main button. The tray shows the latest dice, which may not be the best roll. Fun rolls appear after claiming. `scrollToReward()` keeps these buttons on screen, including when someone comes back. At heights up to 700 px, the buttons are more compact.
+- **Rolling again:** use `rollsLeft()` to decide whether to offer it. `S.again` means the dice screen is ready for, or playing, the next roll. **Keep my X%** goes back without using a roll. If rolls are left, the form says so.
+- **Once the form is sent, there are no more rolls** (`sent`), even after a refresh, unless the server clearly refuses it. If its reply is lost, the coupon may already exist, and another roll could show a better discount than the coupon has.
+- **Number of rolls:** use `rollsPerGame()`. It's 1 until `config` sends `rollsPerGame`, so don't add it to `DEFAULT_CONFIG` or write "3 rolls" in the HTML. Otherwise, the site would promise 3 rolls on an older backend.
 - **Coupon:** after the form, customers first see the discount and **Download my coupon**. Downloading saves `couponPng()` and then shows the coupon, claim options and sharing. `mk_ldd_revealed_<code>` remembers this. Returning customers see the coupon straight away.
 - **Home buttons (`paintMyReward`):** the main button is **Claim my X% off** if a roll is unclaimed, **View my reward** if there's a coupon, or **Play now**. If there's both a coupon and an unclaimed roll, **View my reward** is the second button. **Play with another number** (`#btn-again`) is always the small last button, except for new visitors. A saved session counts as a coupon until the server says otherwise (`S.checked`), so slow or failed replies don't hide the buttons.
 - **Play with another number (`playAgain`):** if a roll is unclaimed, open its form (rule 4). Otherwise, download the current coupon if it hasn't been saved yet, because the next one replaces it on this device. Then start a new game. Positions:
   - After a roll: in `#claim-box`. Before the coupon is downloaded: in `#unlock`.
   - Reward page: by the dice and under the coupon on phones (`.only-phone`), or under the discount on desktop (`.only-desk`).
   - At the top of the claim pages, if the device has a session.
-- **How to roll:** `#howto` opens before each real roll. Its "Let's roll" button asks for motion access on iPhones.
+- **How to roll:** `#howto` opens before the first roll of each game. Its "Let's roll" button asks for motion access on iPhones.
 - **Fun rolls** happen only on the device. They never call the server or change the reward. Play with another number is disabled during one.
 - **Dice demo:** watch-only and silent, always labelled "Example roll", and never calls the server. It's a still image with reduced motion. Tapping it does the same as the main button.
 - **Discount list:** with the headline on desktop, or closed below the first screen on phones.
 
 ### Home slideshow
 - **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the slideshow takes the leftover height. The dice demo is kept short there, and shorter still when there are extra buttons.
-- **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5). `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
+- **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5, for pictures 1, 2 and 3 in that order). **If pictures swap numbers, move each one's `alt`, `sparkles` and `enter` with it.** The `seconds` stay with the position. `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
 - **Transitions:** each one takes its idea from the picture it introduces: `silk` (folds of cloth), `facets` (a cut diamond, opening from the picture's first sparkle) and `dust` (gold dust). Keep them gold and warm, never rainbow or neon. Between transitions, use only the slow zoom, one sweep of light and small glints, so the text stays easy to read and skin isn't washed out.
 - **Fallback:** the `<img>`s under the canvas always crossfade. Customers see this with reduced motion, without WebGL, after a lost WebGL context, or on slow devices (two transitions in a row under 20 fps). Keep it working.
-- **Controls:** a pause button (needed for accessibility), progress bars (tap to jump), swipe, and press and hold to pause. It stops when the customer leaves home or the tab is hidden. It has its own small WebGL context, created once per visit and separate from the dice.
+- **Controls:** a pause button (needed for accessibility), swipe, and press and hold to pause. **No progress bars (by request).** It stops when the customer leaves home or the tab is hidden. It has its own small WebGL context, created once per visit and separate from the dice.
 - **To replace a picture:** delete the old file and add the new one with the same name (`1`, `2` or `3`) as a `.jpg`, `.jpeg`, `.png`, `.webp` or `.avif`, then push. `virtual:posters` (`vite.config.js`) finds it, and **the build fails if a poster is missing or has two files**. Use a 3:4 image, because other shapes are trimmed. If the content or layout changed, update its `alt` and `sparkles`. Any discounts shown must match `CONFIG.OFFER_TABLE`. The file names can stay the same, so don't give them a long cache. The large original files in `public/brand/` are git-ignored, so don't commit them.
 
 ### Keep it fast
@@ -172,7 +178,7 @@ These fixed long freezes and slow screens. Don't undo them.
 - **Draw only when something changes:** call `wake()` after any visible change. When nothing is moving, the home demo stops drawing, and the dice screen draws its gold dust at up to 30 fps.
 - **Slow devices:** `adaptQuality()` lowers only the resolution, hides the dust at the lowest level, and keeps that level for the visit. Don't switch lights or shadows on or off while running, because it rebuilds the shaders and freezes the page. Low-power devices skip the velvet sheen.
 - **Textures:** die faces are 512 px. Make noise with `noiseTile`, not a loop over every pixel of a large image.
-- **Early roll:** `fetchGuestRoll()` runs when the guest dice screen opens, so `Guest_Rolls` includes people who never roll. Don't put the result in `S.pending` until they roll. **Never do this with `roll`**, because it issues a coupon.
+- **Early roll:** `fetchGuestRoll()` runs when the guest dice screen opens, so `Guest_Rolls` includes people who never roll. Put each roll in `S.pending` only when they throw it. **Never do this with `roll`**, because it issues a coupon.
 - **Saved reward (`mk_ldd_reward`):** show the reward and its claim pages straight away, then check them with `restore` or `resolve`. Change it only with `updateReward()`. `restoreSession()` ignores late replies if the session or reward has changed. Otherwise, an old reply could replace a newer coupon.
 - **Last comparison** (simulated slower phone and Google delays, old → new): opening the dice screen took 1.3 → 0.15 s, and Roll to result took 5.7 → 3.3 s.
 
@@ -189,11 +195,11 @@ These fixed long freezes and slow screens. Don't undo them.
 - `/assets/*` is cached for a year. The HTML pages use `no-cache`.
 
 ## 6. Play-first, form-first and older backends
-- **Play-first (default):** `guestRoll`, then `claimReward`. **Form-first:** `register`, then `roll`. **Both must keep working.**
+- **Play-first (default):** `guestRoll`, then `claimReward`. **Form-first:** `register`, then `roll`. **Both must keep working**, with 3 rolls. In form-first, `roll` issues the coupon for the best roll and returns `rolls` with that first reply only. The site throws them in turn (`S.series`), then shows the coupon.
 - **To switch to form-first:** set the Script Property `FORM_FIRST` to `YES`. **To go back:** delete it. Either change works straight away, without a new deployment. Check it using `mode` in the health check. **These aren't release steps. Don't put them next to release instructions,** because they've been mixed up before.
 - In form-first mode, `config.playFirst` is false and `guestRoll` refuses **new** rolls with `FORM_FIRST`. Existing unclaimed rolls can still be claimed.
 - If someone registered but never rolled, continue with `roll` **only** in form-first mode (or on an older backend without `playFirst`). In play-first mode, start a guest game so the form always comes after the roll.
-- **Older backend:** the customer site uses form-first if `config` has no `playFirst` or `guestRoll` is unknown. If `staffScan` is unknown, the staff portal uses `staffLookup` and then `staffRedeem`.
+- **Older backend:** if `config` has no `rollsPerGame`, or the reply has no `rolls`, the game has one roll. The customer site uses form-first if `config` has no `playFirst` or `guestRoll` is unknown. If `staffScan` is unknown, the staff portal uses `staffLookup` and then `staffRedeem`.
 - The Git tag `form-first-2026.11.30` (`262c57b`) is the last version before play-first. **Use the switch rather than restoring that version:** its backend can't claim play-first rolls.
 
 ## 7. Testing
@@ -224,7 +230,7 @@ These fixed long freezes and slow screens. Don't undo them.
 7. Use simple language with the client: what changed, what they need to do, how to check it, and what wasn't tested. If they can't see a change, **check every state a customer could be in, at scaled laptop sizes too, on the live site** before blaming their browser cache.
 
 ## 9. Waiting on the client (ask before building)
-- Corrected artwork for poster 2, which says "Vaild" instead of "Valid" (poster `2` in `public/brand`).
+- Corrected artwork for the earrings poster, which says "Vaild" instead of "Valid" (now poster `1` in `public/brand`).
 - Final Terms & Conditions. `SHEETS.terms` is only a draft. Suggest saying that earlier rolls and coupons keep their original discount.
 - OTP checks for mobile numbers (provider not chosen). To limit repeat rolls, the OTP must come **before** the roll, not only at the form.
 - WhatsApp message templates, and CRM or Jewel OS sync.

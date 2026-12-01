@@ -12,7 +12,7 @@ const ease = (t) => 0.65 * t + 0.35 * t * t * (3 - 2 * t);   // nearly even, so 
  */
 export function createSlideshow(root, { slides, transition, reduced = false }) {
   const n = slides.length;
-  const stage = root.querySelector('[data-stage]'), bars = root.querySelector('[data-bars]'), toggle = root.querySelector('[data-toggle]');
+  const stage = root.querySelector('[data-stage]'), toggle = root.querySelector('[data-toggle]');
   const loaded = new Array(n).fill(false);
   let cur = -1, next = -1, queued = -1;
   let t = 0, age = 0, clock = 0;   // seconds: in this hold or transition; since `cur` began to appear; in total
@@ -25,14 +25,6 @@ export function createSlideshow(root, { slides, transition, reduced = false }) {
     img.setAttribute('aria-hidden', 'true');
     stage.append(img);
     return img;
-  });
-  const fills = slides.map((s, i) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'show-bar'; b.setAttribute('aria-label', `Picture ${i + 1} of ${n}`);
-    b.innerHTML = '<span><i></i></span>';
-    b.addEventListener('click', () => goTo(i));
-    bars.append(b);
-    return b.querySelector('i');
   });
 
   /* ---------- loading ---------- */
@@ -99,11 +91,6 @@ export function createSlideshow(root, { slides, transition, reduced = false }) {
   /* ---------- timing ---------- */
   function mark(i) {
     imgs.forEach((img, k) => { img.classList.toggle('on', k === i); img.setAttribute('aria-hidden', String(k !== i)); });
-    fills.forEach((f, k) => {
-      const b = f.closest('button');
-      f.style.transform = `scaleX(${k < i ? 1 : 0})`;
-      if (k === i) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
-    });
   }
   function begin(i) {
     next = i; t = 0; frames = frameTime = 0;
@@ -131,7 +118,6 @@ export function createSlideshow(root, { slides, transition, reduced = false }) {
     if (cur < 0 || !loaded[i]) return;
     if (next >= 0) queued = i;
     else if (i !== cur) begin(i);
-    else { t = 0; fills[i].style.transform = 'scaleX(0)'; }   // start this picture's time again
   }
   function step(by) {
     const from = queued >= 0 ? queued : next >= 0 ? next : cur;
@@ -153,13 +139,11 @@ export function createSlideshow(root, { slides, transition, reduced = false }) {
     }
     if (paused || held) return;
     t += dt; age += dt; clock += dt;
-    const total = slides[cur].seconds;
-    fills[cur].style.transform = `scaleX(${Math.min(1, t / total)})`;
-    if (t >= total) { const i = following(); if (i >= 0) begin(i); }
+    if (t >= slides[cur].seconds) { const i = following(); if (i >= 0) begin(i); }
     if (next >= 0 || now - lastDraw >= HOLD_FRAME) draw();
   }
 
-  /* ---------- controls: pause button, bars, swipe, press and hold ---------- */
+  /* ---------- controls: pause button, swipe, press and hold ---------- */
   function paintToggle() {
     toggle.setAttribute('aria-label', paused ? 'Play the slideshow' : 'Pause the slideshow');
     toggle.classList.toggle('paused', paused);
