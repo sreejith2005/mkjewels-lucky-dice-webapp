@@ -236,7 +236,6 @@ These fixed long freezes and slow screens. Don't undo them.
 7. Use simple language with the client: what changed, what they need to do, how to check it, and what wasn't tested. If they can't see a change, **check every state a customer could be in, at scaled laptop sizes too, on the live site** before blaming their browser cache.
 
 ## 9. Waiting on the client (ask before building)
-- Corrected artwork for the earrings poster, which says "Vaild" instead of "Valid" (now poster `1` in `public/brand`).
 - Final Terms & Conditions. `SHEETS.terms` is only a draft. Suggest saying that earlier rolls and coupons keep their original discount.
 - OTP checks for mobile numbers (provider not chosen). To limit repeat rolls, the OTP must come **before** the roll, not only at the form.
 - WhatsApp message templates, and CRM or Jewel OS sync.
