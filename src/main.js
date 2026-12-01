@@ -417,10 +417,10 @@ function buildRegistration({ countryOptions, validatePhone }) {
 }
 
 /** The details form: after the roll (to claim it), or before it when the backend is older. */
-function openForm() {
+function openForm({ claimFirst = false } = {}) {
   const p = S.pending;
   $('#reg-title').textContent = p ? `Claim your ${p.offer}% off` : 'Your details';
-  $('#reg-lede').textContent = p ? 'Fill in your details to get your coupon and QR code.' : 'We need these to issue your coupon.';
+  $('#reg-lede').textContent = p && claimFirst ? `Get your ${p.offer}% coupon first. Then you can play with another number.` : p ? 'Fill in your details to get your coupon and QR code.' : 'We need these to issue your coupon.';
   $('.lbl', $('#btn-register')).textContent = p ? 'Get my coupon' : 'Continue to the dice';
   if (!p) resetRegistration();
   formReady().catch(() => {});   // tried again when they submit
@@ -642,9 +642,8 @@ function revealResult(r, { animate, returning } = {}) {
   $('#fun-note').innerHTML = `Just for fun. Your <b>${r.offer}%</b> reward is locked in and won't change.`;
   $('#claim-box').hidden = !unclaimed;
   $('#fun').hidden = unclaimed;
-  $('#btn-another').hidden = unclaimed;
   if (unclaimed) {
-    $('#unlock').hidden = true; $('#revealed').hidden = true;
+    $('#unlock').hidden = true; $('#revealed').hidden = true; $('#btn-another-side').hidden = true;
     $('#qr-store').replaceChildren(); qrFor = null;   // nothing left over from an earlier player on this device
     return;
   }
@@ -658,7 +657,7 @@ const revealKey = (r) => `mk_ldd_revealed_${r.couponCode}`;
 function showCoupon(open, scroll) {
   $('#unlock').hidden = open;
   $('#revealed').hidden = !open;
-  $('#btn-another-top').hidden = !open;   // until then the page is short and #btn-another is already on screen
+  $('#btn-another-top').hidden = $('#btn-another-side').hidden = !open;   // until then #btn-another is on screen, in #unlock
   if (open) {
     drawQr();
     if (scroll) setTimeout(() => $('#coupon').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 80);
@@ -768,6 +767,7 @@ function showClaim(ctx, token, scroll = true) {
   const root = $(`#v-${view}`);
   $('[data-strip]', root).innerHTML = rewardStrip(ctx.reward);
   $('[data-back]', root).hidden = !S.session;
+  $('[data-another]', root).hidden = !S.session;
   const status = ctx.reward.status;
   if (status !== 'ACTIVE') {
     showDone(root, `<div class="card done-card"><h3 class="display">${status === 'REDEEMED' ? 'Reward redeemed' : 'Reward expired'}</h3>
@@ -954,24 +954,25 @@ function paintOdds() {
 /**
  * Home buttons: claim an unclaimed roll first, then the reward this device already has, then a new game.
  * A saved session counts as a reward until the server says otherwise, so a slow or failed reply never hides
- * "Play again with another number". The reward page has the same button twice ([data-another]): by the dice and below the coupon.
+ * "Play with another number" ([data-another]). It shows on every screen after the first roll, except the form.
  */
 function paintMyReward() {
-  const has = !!S.session && (!!S.result || !S.checked), b = $('#btn-my-reward');
+  const has = !!S.session && (!!S.result || !S.checked);
   $('.lbl', $('#btn-play')).textContent = S.pending ? `Claim my ${S.pending.offer}% off` : has ? 'View my reward' : 'Play now';
-  b.hidden = !has;
-  b.textContent = S.pending ? 'View my reward' : PLAY_AGAIN;
-  $$('[data-another]').forEach((x) => { x.textContent = S.pending ? `Claim my ${S.pending.offer}% off` : PLAY_AGAIN; });
+  $('#btn-my-reward').hidden = !(has && S.pending);   // otherwise the main button already opens it
+  $('#btn-again').hidden = !has && !S.pending;        // always the last button, under View my reward
 }
-const PLAY_AGAIN = 'Play again with another number';
 const lockAnother = (on) => $$('[data-another]').forEach((x) => { x.disabled = on; });
 /**
- * A new game for another number. An unclaimed roll is shown again, never replaced. The next coupon replaces
- * this one on this device, so it's saved to the phone first if that hasn't happened yet.
+ * A new game for another number. A roll that hasn't been claimed must be claimed first, so this opens its form:
+ * never a new roll, or people could keep rolling for a better discount. The next coupon replaces this one on
+ * this device, so it's saved to the phone first if that hasn't happened yet.
  */
 async function playAgain(btn) {
+  if (/[?&]c=/.test(location.search)) history.pushState({}, '', location.pathname);   // leaving a claim page
+  if (S.pending) { openForm({ claimFirst: true }); return; }
   const r = S.result;
-  if (r && !S.pending && r.status === 'ACTIVE' && store.get(revealKey(r)) !== '1') {
+  if (r && r.status === 'ACTIVE' && store.get(revealKey(r)) !== '1') {
     btn.disabled = true;
     try { await downloadCoupon(); store.set(revealKey(r), '1'); toast('We saved your coupon first'); } catch (e) {
       toast('Please download your coupon first.', 'error'); return;
@@ -1024,7 +1025,7 @@ $('#btn-play').addEventListener('click', () => {
 });
 $('#btn-my-reward').addEventListener('click', () => {
   sfx.tap(); haptic(8);
-  if (S.pending) openMyReward($('#btn-my-reward')); else playAgain($('#btn-my-reward'));
+  openMyReward($('#btn-my-reward'));
 });
 $$('[data-another]').forEach((b) => b.addEventListener('click', () => { sfx.tap(); haptic(8); playAgain(b); }));
 $$('[data-home]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); goHome(); }));
