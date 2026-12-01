@@ -389,6 +389,74 @@ ok(ffAgain.existing && !ffAgain.rolls && ffAgain.result.couponCode === ffRoll.re
 delete rt.state.props.FORM_FIRST;
 ok(call('config', {}).config.playFirst === true && call('guestRoll', { player: key('e') }).ok, 'removing the property turns play-first back on');
 
+section('Staff customer list');
+const cr = createGasRuntime(src); cr.setup();
+const cc = (a, p) => cr.handleRequest_(a, p), cs = (n) => cr.state.sheets[n];
+const cTok = cc('staffLogin', { staffId: 'ADMIN01', pin: cs('Staff')[1][2] }).token;
+const list = (p) => cc('staffCustomers', { staffToken: cTok, ...p }), one = (couponCode) => cc('staffCustomer', { staffToken: cTok, couponCode });
+const listed = (p) => list(p).customers.map((x) => x.name).join();
+ok(cc('staffCustomers', {}).code === 'STAFF_AUTH' && cc('staffCustomer', { couponCode: 'MKLD-2026-000001' }).code === 'STAFF_AUTH', 'nobody can see customer data without a staff sign-in');
+ok(cc('staffCustomers', { staffToken: cTok.replace(/^./, (x) => (x === 'a' ? 'b' : 'a')) }).code === 'STAFF_AUTH', 'a changed staff token is refused');
+const none = list();
+ok(none.ok && none.customers.length === 0 && none.total === 0 && none.counts.ALL === 0 && none.next === '', 'an empty list works');
+const cKey = (i) => 'cust' + String(i).padStart(40, '0');
+const cust = (i, o, rolls) => {
+  cc('guestRoll', { player: cKey(i) });
+  cs('Guest_Rolls').at(-1)[cs('Guest_Rolls')[0].indexOf('All_Rolls')] = '3+4=27%, 6+5=37%, 6+6=40%';
+  return cc('claimReward', { name: 'Guest', cc: '91', phone: String(9833300000 + i), city: 'Pune', pincode: '411001', player: cKey(i), rolls, ...o });
+};
+const asha = cust(1, { name: 'Asha Rao', city: 'Mumbai', pincode: '400050', birthday: '1990-05-01', source: 'whatsapp' }, 2);
+const bina = cust(2, { name: 'Bina Shah', city: 'Ahmedabad', pincode: '380009', ref: asha.result.referralCode }, 3);
+const chloe = cust(3, { name: 'Chloe Rao', cc: '44', phone: '7700900123', city: 'London', pincode: 'W1A 1AA' }, 1);
+cc('guestRoll', { player: cKey(4) });
+cc('register', { name: 'Never Rolled', cc: '91', phone: '9833300009', city: 'Pune', pincode: '411001' });
+const all = list();
+ok(all.customers.map((x) => x.name).join() === 'Chloe Rao,Bina Shah,Asha Rao' && all.total === 3, 'lists everyone who played, newest first, but not a game without the form or a customer who never rolled');
+const a1 = all.customers[2];
+ok(a1.mobile === '+91 9833300001' && a1.city === 'Mumbai' && a1.pincode === '400050' && a1.birthday === '1990-05-01' && a1.source === 'whatsapp', 'shows the mobile, city, PIN code and other details');
+ok(a1.dice.join('+') === '6+5' && a1.total === 11 && a1.offer === 37 && a1.couponCode === asha.result.couponCode && a1.status === 'ACTIVE' && !a1.enquired, 'shows the winning dice, discount, coupon and status');
+ok(all.customers[1].jackpot && all.customers[1].invitedBy === 'Asha Rao' && all.customers[1].source === '', 'shows the jackpot and who invited them');
+const p0 = cs('Participants')[0];
+const secrets = cs('Participants').slice(1).flatMap((x) => ['Online_Token_Hash', 'Store_Token_Hash', 'Referral_Code'].map((h) => x[p0.indexOf(h)]))
+  .concat(asha.result.storeToken, asha.result.onlineToken, asha.session).filter(Boolean);
+ok(secrets.length >= 12 && !secrets.some((x) => JSON.stringify([all, one(asha.result.couponCode)]).includes(x)), 'never includes QR tokens, their hashes, referral codes or sessions');
+[['rao', 'Chloe Rao,Asha Rao'], ['RAO mumbai', 'Asha Rao'], ['ahmedabad', 'Bina Shah'], ['98333 00001', 'Asha Rao'], ['+91 98333-00002', 'Bina Shah'], ['09833300002', 'Bina Shah'],
+  ['380009', 'Bina Shah'], ['w1a', 'Chloe Rao'], ['+44 7700', 'Chloe Rao'], [bina.result.couponCode.toLowerCase(), 'Bina Shah'], ['000003', 'Chloe Rao'],
+  ['mkc-100001', 'Asha Rao'], ['nobody', ''], ['.*', ''], ['   ', 'Chloe Rao,Bina Shah,Asha Rao']
+].forEach(([q, want]) => ok(listed({ q }) === want, `search "${q}" → ${listed({ q })}`));
+ok(list({ q: 'rao' }).total === 2 && list({ q: 'rao' }).counts.ALL === 3, 'a search changes the total, not the overall counts');
+const cDay = cc('config', {}).config.today, cNext = new Date(Date.parse(cDay) + 86400000).toISOString().slice(0, 10);
+cc('submitOnline', { token: asha.result.onlineToken, interests: ['Rings'], method: 'WhatsApp', date: cDay, time: '10:00 – 12:00', notes: 'Call after 5' });
+cc('bookStore', { token: bina.result.storeToken, branchId: 'BANDRA', date: cNext, time: '11:00' });
+cc('staffScan', { staffToken: cTok, qr: bina.result.storeToken, scanId: 'customer-list-scan-1' });
+cs('Participants').find((x) => x[p0.indexOf('Full_Name')] === 'Chloe Rao')[p0.indexOf('Coupon_Expiry_Date')] = '2020-01-01';
+ok(JSON.stringify(list().counts) === JSON.stringify({ ALL: 3, ACTIVE: 1, REDEEMED: 1, EXPIRED: 1, ENQUIRY: 1, VISIT: 1 }), 'counts each group');
+ok([['ACTIVE', 'Asha Rao'], ['REDEEMED', 'Bina Shah'], ['EXPIRED', 'Chloe Rao'], ['ENQUIRY', 'Asha Rao'], ['VISIT', 'Bina Shah']].every(([f, want]) => listed({ filter: f }) === want), 'each filter shows its group');
+ok(['constructor', '__proto__', 'nope', null].every((f) => list({ filter: f }).total === 3) && listed({ filter: 'ACTIVE', q: 'bina' }) === '', 'unknown filters show everyone, and a search works with a filter');
+cc('cancelStore', { token: bina.result.storeToken });
+ok(list().counts.VISIT === 0, 'a cancelled visit is not counted');
+const dataNow = () => JSON.stringify(['Participants', 'Guest_Rolls', 'Online_Claims', 'Store_Visits', 'Redemptions'].map(cs)), snap = dataNow();
+const dA = one(asha.result.couponCode.toLowerCase()), dB = one(bina.result.couponCode), dC = one(chloe.result.couponCode);
+ok(dA.rolls.map((x) => x.dice.join('+') + '=' + x.offer).join() === '3+4=27,6+5=37' && dB.rolls.length === 3 && dC.rolls.length === 1, 'details show every roll thrown, and never the unused ones');
+ok(dA.enquiry.method === 'WhatsApp' && dA.enquiry.notes === 'Call after 5' && dA.visits.length === 0 && dA.redemption === null, 'details show the enquiry');
+ok(dB.visits[0].branch === 'Bandra' && dB.visits[0].status === 'CANCELLED' && dB.redemption.channel === 'STORE' && dB.customer.redeemedBy.startsWith('ADMIN01') && dB.enquiry === null, 'and store visits and the redemption');
+ok(one('MKLD-2020-999999').code === 'NOT_FOUND' && one('').code === 'NOT_FOUND', 'unknown coupon → NOT_FOUND');
+ok(dataNow() === snap, 'looking at customers changes nothing');
+ok(cs('Audit_Log').some((x) => x[2] === 'STAFF_CUSTOMERS_VIEWED' && x[1] === 'ADMIN01') && cs('Audit_Log').some((x) => x[2] === 'STAFF_CUSTOMER_VIEWED' && x[3] === asha.result.couponCode), 'but every view is in the audit log');
+ok(!cs('Audit_Log').some((x) => /nobody|rao mumbai/i.test(x.join())), 'without what was searched for');
+const ff = cc('roll', { session: cc('register', { name: 'Form First', cc: '91', phone: '9833300010', city: 'Pune', pincode: '411001' }).session });
+ok(one(ff.result.couponCode).ok && one(ff.result.couponCode).rolls.length === 0 && list().customers[0].name === 'Form First', 'form-first customers are listed too');
+for (let i = 20; i < 85; i++) cust(i, {}, 1);
+const pg1 = list(), seen = pg1.customers.map((x) => x.couponCode);
+ok(pg1.customers.length === 30 && pg1.total === 69 && pg1.next === seen[29], 'the list comes in pages of 30');
+cust(90, { name: 'Just Joined' }, 1);
+cs('Participants').splice(1, 40, ...cs('Participants').slice(1, 41).reverse());   // someone sorts the Sheet
+let nextPage = pg1.next, pages = 1;
+while (nextPage && pages < 9) { const g = list({ before: nextPage }); seen.push(...g.customers.map((x) => x.couponCode)); nextPage = g.next; pages++; }
+ok(pages === 3 && seen.length === 69 && new Set(seen).size === 69 && seen.join() === [...seen].sort().reverse().join(), 'a new customer or a sorted Sheet never repeats, skips or reorders anyone');
+cs('Participants').find((x) => x[p0.indexOf('Coupon_Code')] === asha.result.couponCode)[p0.indexOf('Campaign_ID')] = 'OLD-2025';
+ok(list().total === 69 && listed({ q: 'asha' }) === '', 'customers from an older campaign are left out');
+
 section('Staff sign-in limit');
 Object.keys(rt.state.cache).filter(k => k.startsWith('login:')).forEach(k => delete rt.state.cache[k]);
 const tries = [];

@@ -2,14 +2,15 @@ import './styles/app.css';
 import './styles/staff.css';
 import { api } from './api.js';
 import { PREVIEW } from './config.js';
-import { $, esc, toast, prettyDate } from './lib/ui.js';
+import { $, $$, esc, toast, prettyDate } from './lib/ui.js';
 import { installErrorReporting } from './lib/errors.js';
+import { customersTab } from './staff-customers.js';
 
 installErrorReporting('staff');
 
 const KEY = 'mk_staff_session';
 let session = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { return null; } })();
-let scanner = null, scanning = false, starting = false, busy = false;
+let scanner = null, scanning = false, starting = false, busy = false, tab = 'scan';
 
 if (PREVIEW) {
   const r = $('#preview-ribbon'); r.hidden = false;
@@ -34,14 +35,33 @@ $('#login-form').addEventListener('submit', async (e) => {
     show();
   } catch (err) { $('#login-err').textContent = err.message; } finally { btn.disabled = false; }
 });
-$('#logout').addEventListener('click', () => { stopCam(); session = null; sessionStorage.removeItem(KEY); renderEmpty(); show(); });
+/** Also removes the customer list from the page, so the next person on this device can't see it. */
+function signOut() { stopCam(); session = null; sessionStorage.removeItem(KEY); customers.clear(); openTab('scan'); show(); }
+$('#logout').addEventListener('click', () => { signOut(); renderEmpty(); });
 
 async function call(action, payload) {
-  try { return await api(action, { staffToken: session.token, ...payload }); } catch (err) {
-    if (err.code === 'STAFF_AUTH') { toast(err.message, 'error'); session = null; sessionStorage.removeItem(KEY); show(); }
+  const token = session && session.token;
+  try { return await api(action, { staffToken: token, ...payload }); } catch (err) {
+    // Ignore a late reply from an earlier sign-in.
+    if (err.code === 'STAFF_AUTH' && session && session.token === token) { toast(err.message, 'error'); signOut(); }
     throw err;
   }
 }
+
+/* ---------------- tabs ---------------- */
+const customers = customersTab(call);
+function openTab(name) {
+  if (name !== 'scan') stopCam();   // a scan redeems at once, so the camera never runs out of sight
+  tab = name;
+  $('#t-scan').hidden = name !== 'scan'; $('#t-customers').hidden = name !== 'customers';
+  $$('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === name)));
+}
+$$('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.tab === tab) return;
+  openTab(b.dataset.tab);
+  window.scrollTo(0, 0);
+  if (tab === 'customers') customers.open();
+}));
 
 /* ---------------- camera ---------------- */
 // A scan redeems at once, so the camera stops after every scan and only restarts when staff ask for the next one.
@@ -53,14 +73,14 @@ async function startCam() {
     const { default: QrScanner } = await import('qr-scanner');
     if (!scanner) {
       scanner = new QrScanner($('#video'), (res) => {
-        if (!scanning || busy || !session) return;
+        if (!scanning || busy || !session || tab !== 'scan') return;
         stopCam();
         if (navigator.vibrate) navigator.vibrate(30);
         redeemScan(res.data || res);
       }, { returnDetailedScanResult: true, preferredCamera: 'environment', maxScansPerSecond: 8, highlightScanRegion: false });
     }
     await scanner.start();
-    if (!session || busy) { scanner.stop(); return; }
+    if (!session || busy || tab !== 'scan') { scanner.stop(); return; }   // signed out or changed tab while it was starting
     scanning = true;
     $('#scanner').classList.add('live'); $('#cam-btn .lbl').textContent = 'Stop camera';
   } catch (e) { toast('Camera unavailable. Allow camera access or search manually.', 'error'); } finally { starting = false; }
@@ -110,10 +130,11 @@ async function redeem(key, send) {
     } else {
       showResult('bad', 'Not confirmed', `<p class="hint">${esc(err.message)}</p><p class="hint">Don’t give the discount yet. Tap Try again to check. The coupon can’t be redeemed twice.</p>`, () => redeem(key, send));
     }
-  } finally { setBusy(false); }
+  } finally { setBusy(false); customers.stale(); }
 }
 
-function setBusy(on) { busy = on; $('#cam-btn').disabled = on; $('#search-form button').disabled = on; }
+// The tabs are off too, so staff always see whether the coupon was redeemed.
+function setBusy(on) { busy = on; [$('#cam-btn'), $('#search-form button'), ...$$('[data-tab]')].forEach((b) => { b.disabled = on; }); }
 const offerHtml = (c) => `<p class="res-offer gold-text">${esc(c.offer)}%</p><p class="res-off">off making charges</p>`;
 const who = (c) => `<p class="res-name">${esc(c.name)}</p><p class="hint">Mobile ending ${esc(c.mobileEnd)} · <span class="mono">${esc(c.couponCode)}</span></p>`;
 function reveal() { if (window.innerWidth < 960) $('#record').scrollIntoView({ behavior: 'smooth', block: 'start' }); }

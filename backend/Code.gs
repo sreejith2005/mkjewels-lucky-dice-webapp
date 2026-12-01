@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.12.01-3';
+const VERSION = '2026.12.01-4';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -85,7 +85,7 @@ const ACTIONS = {
   resolve: actResolve_, submitOnline: actSubmitOnline_, availability: actAvailability_,
   bookStore: actBookStore_, cancelStore: actCancelStore_, referrer: actReferrer_, logClientError: actLogClientError_,
   staffLogin: actStaffLogin_, staffLookup: actStaffLookup_, staffVisit: actStaffVisit_, staffRedeem: actStaffRedeem_,
-  staffScan: actStaffScan_
+  staffScan: actStaffScan_, staffCustomers: actStaffCustomers_, staffCustomer: actStaffCustomer_
 };
 
 function handleRequest_(action, p) {
@@ -650,6 +650,97 @@ function redeemCoupon_(staff, p) {
   });
 }
 
+/* ---------- customer list (read-only) ---------- */
+const CUSTOMER_PAGE = 30;
+const CUSTOMER_FILTERS = {
+  ALL: function () { return true; },
+  ACTIVE: function (r) { return couponStatus_(r) === 'ACTIVE'; },
+  REDEEMED: function (r) { return couponStatus_(r) === 'REDEEMED'; },
+  EXPIRED: function (r) { return couponStatus_(r) === 'EXPIRED'; },
+  ENQUIRY: function (r) { return r.Online_Claim_Status === 'ONLINE_CLAIMED'; },
+  VISIT: function (r) { return r.Store_Visit_Status === 'STORE_VISIT_BOOKED' || r.Store_Visit_Status === 'VISITED'; }
+};
+
+/**
+ * Everyone who played and filled in the form (one row per mobile number), newest coupon first, one page at a time.
+ * `q` searches name, mobile, city, PIN code, coupon code and customer ID. `filter` is a CUSTOMER_FILTERS key.
+ * `before` is the last reply's `next`. Coupon codes only go up, so new customers, or someone sorting the Sheet,
+ * can't make pages repeat or skip anyone. Reads only the columns it checks, then only this page's rows.
+ */
+function actStaffCustomers_(p) {
+  const staff = verifyStaff_(p.staffToken);
+  const keys = Object.keys(CUSTOMER_FILTERS);
+  const filter = keys.indexOf(p.filter) >= 0 ? p.filter : 'ALL';
+  const before = cleanText_(p.before, 30);
+  const matches = customerSearch_(p.q);
+  const base = ['Campaign_ID', 'Coupon_Code', 'Coupon_Expiry_Date', 'Coupon_Status', 'Online_Claim_Status', 'Store_Visit_Status'];
+  const names = matches ? base.concat(['Customer_ID', 'Full_Name', 'Normalized_Mobile', 'City', 'PINCODE']) : base;
+  const c = readColumns_(SHEETS.PARTICIPANTS, names);
+  const counts = {}, found = [];
+  keys.forEach(function (k) { counts[k] = 0; });
+  for (let i = 0; i < c.n; i++) {
+    if (!c.Coupon_Code[i] || c.Campaign_ID[i] !== CONFIG.CAMPAIGN_ID) continue;   // registered but hasn't played, or an older campaign
+    const r = {};
+    names.forEach(function (name) { r[name] = c[name][i]; });
+    keys.forEach(function (k) { if (CUSTOMER_FILTERS[k](r)) counts[k]++; });
+    if (CUSTOMER_FILTERS[filter](r) && (!matches || matches(r))) found.push({ code: r.Coupon_Code, row: i + 2 });
+  }
+  found.sort(function (a, b) { return a.code < b.code ? 1 : -1; });
+  const rest = before ? found.filter(function (f) { return f.code < before; }) : found;
+  const page = rest.slice(0, CUSTOMER_PAGE);
+  const rows = readRows_(sheet_(SHEETS.PARTICIPANTS), page.map(function (f) { return f.row; }));
+  audit_(staff.id, 'STAFF_CUSTOMERS_VIEWED', filter, page.length + ' shown' + (matches ? ' | search' : '') + (before ? ' | before ' + before : ''));
+  return {
+    // The check skips a row that moved between the two reads (someone sorted the Sheet).
+    customers: page.filter(function (f) { return rows[f.row].Coupon_Code === f.code; }).map(function (f) { return customerRow_(rows[f.row]); }),
+    total: found.length, counts: counts, next: rest.length > page.length ? page[page.length - 1].code : ''
+  };
+}
+
+/** A function that checks one row against the search, or null if there's no search. Every word must match. */
+function customerSearch_(q) {
+  q = String(q || '').slice(0, 80).trim().toLowerCase();
+  if (!q) return null;
+  if (/^[\d\s+()-]+$/.test(q) && /\d/.test(q)) {   // a mobile number (spaces, +91 or a leading 0 are fine), PIN code or end of a coupon code
+    const digits = q.replace(/\D/g, ''), phone = digits.length > 10 ? digits.replace(/^0+/, '') : digits;
+    return function (r) { return r.Normalized_Mobile.indexOf(phone) >= 0 || r.PINCODE.indexOf(digits) >= 0 || r.Coupon_Code.indexOf(digits) >= 0; };
+  }
+  const words = q.split(/\s+/);
+  return function (r) {
+    const text = [r.Full_Name, r.City, r.PINCODE, r.Normalized_Mobile, r.Coupon_Code, r.Customer_ID].join(' ').toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  };
+}
+
+/** What the staff customer list shows. NEVER add QR tokens, their hashes, sessions or referral codes here. */
+function customerRow_(r) {
+  return {
+    customerId: r.Customer_ID, name: r.Full_Name, mobile: r.Country_Code + ' ' + r.Mobile, city: r.City, pincode: r.PINCODE,
+    state: r.State, country: r.Country, birthday: r.Birthday, anniversary: r.Anniversary,
+    dice: [Number(r.Dice_1), Number(r.Dice_2)], total: Number(r.Dice_Total), offer: Number(r.Offer_Percent), jackpot: r.Is_Jackpot === 'YES',
+    playedAt: r.Rolled_At, couponCode: r.Coupon_Code, issuedOn: r.Coupon_Issue_Date, expiresOn: r.Coupon_Expiry_Date, status: couponStatus_(r),
+    enquired: CUSTOMER_FILTERS.ENQUIRY(r), visitStatus: r.Store_Visit_Status, redeemedAt: r.Redeemed_At, redeemedBy: r.Redeemed_By,
+    invitedBy: r.Referred_By_Name, source: r.Source === CONFIG.SOURCE ? '' : r.Source
+  };
+}
+
+/** One customer from the list, with the rolls they threw, their enquiry, store visits and redemption. Read-only. */
+function actStaffCustomer_(p) {
+  const staff = verifyStaff_(p.staffToken);
+  const row = participantByCoupon_(String(p.couponCode || '').trim().toUpperCase());
+  if (!row) fail_('No matching customer or coupon found.', 'NOT_FOUND');
+  // Form-first games (G-…) aren't in Guest_Rolls. Only the rolls thrown are shown: the others never counted.
+  const game = /^GR-/.test(row.Game_ID) ? findBy_(SHEETS.ROLLS, 'Roll_ID', row.Game_ID) : null;
+  const rolls = game ? savedRolls_(game).slice(0, Number(game.Rolls_Used) || 1).map(publicRoll_) : [];
+  const visits = row.Store_Visit_Status === 'NOT_BOOKED' ? [] : findRows_(SHEETS.STORE, 'Coupon_Code', row.Coupon_Code);   // see apptOf_
+  const red = row.Coupon_Status === 'REDEEMED' ? findBy_(SHEETS.REDEMPTIONS, 'Coupon_Code', row.Coupon_Code) : null;
+  audit_(staff.id, 'STAFF_CUSTOMER_VIEWED', row.Coupon_Code, '');
+  return {
+    customer: customerRow_(row), rolls: rolls, enquiry: onlineOf_(row), visits: visits.map(publicAppt_),
+    redemption: red ? { channel: red.Channel, branch: red.Branch } : null
+  };
+}
+
 /** Public: browser error report (production builds only). Rate-limited; message trimmed to 300 characters. */
 function actLogClientError_(p) {
   let who = '';
@@ -963,17 +1054,37 @@ function findRows_(def, col, value) {
   }
   return out;
 }
-/** Selected columns only, as arrays (for scans that need few columns, e.g. slot capacity). */
+/** Selected columns only, as arrays (for scans that need few columns, e.g. slot capacity). Columns close together share one read. */
 function readColumns_(def, names) {
   const sh = sheet_(def);
   const last = sh.getLastRow();
   const h = headersOf_(sh);
   const out = { n: Math.max(0, last - 1) };
-  names.forEach(function (name) {
-    const c = h.indexOf(name);
-    out[name] = (out.n && c >= 0) ? sh.getRange(2, c + 1, out.n, 1).getValues().map(function (r) { return cellStr_(r[0]); }) : [];
+  names.forEach(function (name) { out[name] = []; });
+  const cols = out.n ? names.map(function (name) { return h.indexOf(name); }).filter(function (c) { return c >= 0; }) : [];
+  nearby_(cols, 3).forEach(function (g) {
+    const values = sh.getRange(2, g[0] + 1, out.n, g[g.length - 1] - g[0] + 1).getValues();
+    g.forEach(function (c) { out[h[c]] = values.map(function (r) { return cellStr_(r[c - g[0]]); }); });
   });
   return out;
+}
+/** Whole rows by row number, returned as { rowNumber: row }. Rows close together share one read. */
+function readRows_(sh, rowNums) {
+  const h = headersOf_(sh), out = {};
+  nearby_(rowNums, 100).forEach(function (g) {
+    const values = sh.getRange(g[0], 1, g[g.length - 1] - g[0] + 1, h.length).getValues();
+    g.forEach(function (n) { out[n] = rowObj_(h, values[n - g[0]], n); });
+  });
+  return out;
+}
+/** Sorts the numbers and groups neighbours at most `gap` apart. Every Google call is slow; reading a few extra cells isn't. */
+function nearby_(nums, gap) {
+  const groups = [];
+  nums.slice().sort(function (a, b) { return a - b; }).forEach(function (n) {
+    const g = groups[groups.length - 1];
+    if (g && n - g[g.length - 1] <= gap) g.push(n); else groups.push([n]);
+  });
+  return groups;
 }
 function writeRow_(sh, rowNum, obj) {
   const h = headersOf_(sh);

@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-3","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-4","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -50,14 +50,14 @@ It deletes every data row (the header rows stay) in `Participants`, `Guest_Rolls
 It **keeps the `Staff` tab** and **never touches the `SECRET` property**, so staff logins keep working.
 It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFIRM_RESET` when it finishes (even if it failed). To run it again, you must set the property again.
 
-**Scale:** request paths never read whole sheets. They find single rows with Sheets' TextFinder on one column (mobile, customer ID, coupon, referral code, QR hash), so speed stays flat as `Participants` grows. `npm test` includes a 20,000-participant test.
+**Scale:** request paths never read whole sheets. They find single rows with Sheets' TextFinder on one column (mobile, customer ID, coupon, referral code, QR hash), so speed stays flat as `Participants` grows. The staff customer list reads only the few columns it needs, then the 30 customers on the page. `npm test` includes a 20,000-participant test.
 
 ## 2. Build and host the website
 
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 279 backend checks + 30 checks at 20,000 participants + physics planner checks
+npm test                  # 355 backend checks + 32 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -133,6 +133,13 @@ Table changes apply only to new rolls. Rolls already made, claimed or not, and i
 - Login brute force is rate-limited, and every action is written to `Audit_Log`.
 - Text that looks like a formula or HTML is neutralised before it reaches the Sheet.
 
+**Customers tab in the staff portal:** staff don't need access to the Sheet. After signing in, they can tap **Customers** to see everyone who played and filled in the form, newest first, with one entry per mobile number.
+- **List:** name, mobile, city, PIN code, winning dice, discount, coupon code, coupon date and status (Active, Used or Expired). It also shows whether they sent an enquiry or have a store visit booked or completed.
+- **Details (tap a customer):** every roll they threw, birthday, anniversary, when they played, expiry date, when and by whom the coupon was redeemed, who invited them, how they found the site, and their online enquiry and store visits. Tap the mobile number to call.
+- **Search and filters:** search by name, mobile, city, PIN code, coupon code or customer ID. The filters show totals for all customers: Active, Used, Expired, Enquiries and Store visits.
+- The list is **read-only**, so staff can't change or redeem anything there. Each time staff load the list or open a customer, it's recorded in `Audit_Log`. Signing out clears the list from the device. Anyone with the staff login can see every customer, so keep the PIN private and change it when someone leaves. **Changing the PIN doesn't sign out people already signed in** (up to 12 hours). To end access straight away, set the login's **Active** to `NO`. If everyone shares that login, this signs everyone out and nobody can use it while it's off, so add a new login for the team.
+- People who rolled but didn't fill in the form aren't listed, because they didn't give a name or number.
+
 **Sheet tabs for your team:**
 - `Guest_Rolls` has a row for each device that opens the dice screen (`UNCLAIMED` or `CLAIMED`). The roll is saved then, so the result is ready sooner. That means `UNCLAIMED` also includes people who opened the screen but didn't roll. It's created automatically. Run `setup` once to add these totals to `Dashboard`; it doesn't delete customer data.
 - `Online_Claims` and `Store_Visits` have **Assigned_To** and **Follow_Up_Notes** columns for the online salesperson and the store team.
@@ -155,6 +162,7 @@ Table changes apply only to new rolls. Rolls already made, claimed or not, and i
 backend/Code.gs            Apps Script API + Sheet setup + dashboard
 index.html, src/main.js    Customer experience
 staff.html, src/staff.js   Staff scanner (a scan redeems at once) and search
+src/staff-customers.js     Staff portal's Customers tab (read-only)
 src/dice/                  3D stage, physics planner, procedural gold & velvet textures, no-WebGL fallback
 src/lib/                   audio synthesis, haptics, QR, coupon PNGs, calendar, phone validation
 tests/                     backend business-rule tests, 20k-participant scale test, physics tests

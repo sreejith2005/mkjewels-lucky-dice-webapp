@@ -9,7 +9,7 @@ Instructions for AI coding agents and developers. Read this file before changing
 1. A customer opens the site, or a friend's invite link (`?ref=CODE`), and **rolls two 3D gold dice up to 3 times straight away, with no form**. Their **best roll** gives them 20–40% off **making charges**.
 2. **Avail this discount** opens the form. **The server creates the coupon and QR codes only after the form is submitted.** Each mobile number gets one coupon.
 3. They use the coupon online (enquiry) or in a store (appointment). Each route has its own QR code.
-4. Staff scan either QR in the staff portal (`/staff`). **The scan redeems the coupon straight away, once**, with no branch, form or check-in.
+4. Staff scan either QR in the staff portal (`/staff`). **The scan redeems the coupon straight away, once**, with no branch, form or check-in. The portal's **Customers** tab shows customer data, so staff don't need the Sheet.
 
 | Part | Where it runs | How it goes live |
 |---|---|---|
@@ -30,7 +30,7 @@ Instructions for AI coding agents and developers. Read this file before changing
 ```bash
 npm install
 npm run dev            # http://localhost:5173, preview mode (no backend needed, section 7)
-npm test               # must pass: 316 backend checks + 30 checks at 20,000 participants + dice physics
+npm test               # must pass: 355 backend checks + 32 checks at 20,000 participants + dice physics
 npm run build          # production build in dist/ (needs VITE_API_URL in .env)
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, caching)
 
@@ -56,6 +56,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 5. **One coupon per mobile number (country code + number) per campaign.** A number that already has a coupon gets `ALREADY_PLAYED`, and its coupon is never shown. A number that registered but never rolled can register or claim. Repeating `roll` in the same session returns the same result.
 6. **One redemption per coupon**, across online and in-store. Customer, coupon, booking and redemption changes must be made inside `withLock_()`. Audit and error log rows may be written outside it.
 7. **Only signed-in staff can redeem.** Opening a QR link (`resolve`) and `staffLookup` never change a coupon. In the staff portal:
+   - **The camera runs only on the Scan tab.** Changing tabs stops it, even if it's still starting. The tabs are off while a coupon is being redeemed, so staff always see the result.
    - The camera stops after every scan and restarts only when staff ask. Otherwise it reads the same QR again and shows "Already used" right after a success.
    - Every redemption sends a random `scanId`, reused on retries until the server gives a final answer. `redeemCoupon_` returns the earlier redemption only if the coupon, `Scan_ID` and staff login all match.
    - If the server doesn't confirm, show "Not confirmed" with **Try again**.
@@ -76,6 +77,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Home page on upright phones (under 560 px wide):** the first view shows **a large poster with the dice demo below it**. The headline and buttons are a short scroll below. The top of the headline (or the invite label) shows at the bottom of the first view, so people know to scroll. Don't shrink the poster to fit the buttons.
 - **Home page everywhere else:** the slideshow, headline, dice demo and buttons must **fit on one screen without scrolling**. The dice go **below the slideshow on upright tablets**, and **beside it on wide screens** (desktop, laptops and sideways phones), so the tall posters stay large. This includes phones held sideways (740×360) and **laptops with 125–150% Windows scaling** (as small as 911×400 and 1093×490). On short, wide windows, the buttons sit beside the dice.
 - Staff scans redeem straight away. **All staff share one login.**
+- **Staff see customer data in the portal's Customers tab, not in the Sheet.** Every signed-in staff member can see all customers.
 - The form has no terms or marketing checkboxes.
 
 ## 3. Project map
@@ -84,7 +86,8 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 |---|---|
 | `backend/Code.gs` | **The only backend:** `VERSION`, `CONFIG`, sheet columns (`SHEETS`), API actions (`ACTIONS`), `setup()`, `resetForLaunch()` and the Dashboard. `doGet` is the health check: `{ok, service, version, mode, campaignActive, time}`. |
 | `index.html`, `src/main.js` | Customer app. Each screen is a `<section data-view>`: `welcome`, `register`, `play` (`data-state`: `ready`, `rolling` or `won`), `online`, `store` and `message`. QR links use `?c=online` or `?c=store` with `&t=TOKEN`. |
-| `staff.html`, `src/staff.js` | Staff portal at `/staff`: sign in, scan to redeem, search. The customer app never links to it. |
+| `staff.html`, `src/staff.js` | Staff portal at `/staff`: sign in, tabs, scan to redeem, search. The customer app never links to it. |
+| `src/staff-customers.js` | The portal's Customers tab (see section 5). |
 | `src/dice/stage.js` | Three.js dice: the shared core (`buildCore`, `preload`) and `DiceStage`. `showcase` mode is unused. |
 | `src/dice/physics.js`, `physics.worker.js` | Plans throws with cannon-es, in a Web Worker. All the settings are in `TUNE`. |
 | `src/dice/fallback.js` | Simple CSS dice for devices without WebGL 2. |
@@ -104,6 +107,9 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Staff:** `staffLogin`. The rest need `staffToken`:
   - `staffScan`: `{qr, scanId}`. Accepts only a QR token, redeems it, and returns only the name, last 4 mobile digits, discount, coupon code and time.
   - `staffLookup`: read-only search.
+  - `staffCustomers`: `{q, filter, before}`. The read-only customer list: everyone in this campaign with a coupon, 30 at a time, newest coupon first. Returns `customers`, `total` (matches), `counts` (for each `CUSTOMER_FILTERS` group, ignoring the search) and `next` (send it back as `before`). Pages follow coupon codes, not row numbers, so new customers or a sorted Sheet can't repeat or skip anyone.
+  - `staffCustomer`: `{couponCode}`. One customer (read-only), plus `rolls` (only the ones they threw), `enquiry`, `visits` and `redemption`. `rolls` is empty for form-first games, which aren't in `Guest_Rolls`.
+  - Both add a row to `Audit_Log`, without the search text. **`customerRow_` must never include QR tokens, their hashes, sessions or referral codes.**
   - `staffRedeem`: redeems after a search.
   - `staffVisit` (and the invoice fields in `staffRedeem`) still work, but the portal doesn't use them.
 - **Replies:** `{ok: true, ...}` or `{ok: false, error, code}`. Use `fail_(message, CODE)` for errors people will see. Show `error` and make decisions using `code`. The only exception is `Unknown action.`, which has no code and means the backend is older.
@@ -116,7 +122,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
   - Range: `getValue(s)`, `setValues`, `setFormula`, `clearContent`, `getRow`, `getColumn`, `getNumRows`, `getNumColumns`, basic formatting (does nothing), and `createTextFinder` with `matchCase`, `matchEntireCell`, `findAll` and `findNext` (like Sheets: ignores case and matches part of a cell by default)
   - `LockService`, `PropertiesService`, `CacheService` (`get`, `put`), `ContentService`
   - `Utilities`: `getUuid`, `computeDigest`, `computeHmacSha256Signature`, `base64EncodeWebSafe`, `base64DecodeWebSafe`, `newBlob`
-- **Never read a whole data sheet during a request.** Use `findRows_`, `findBy_`, `participantById_`, `participantByCoupon_` or `inCampaign_`, which search one column and read only the matching rows. Use `readTable_()` only for the small `Staff` sheet and jobs run by hand. If you must scan (slot capacity), use `readColumns_()`.
+- **Never read a whole data sheet during a request.** Use `findRows_`, `findBy_`, `participantById_`, `participantByCoupon_` or `inCampaign_`, which search one column and read only the matching rows. Use `readTable_()` only for the small `Staff` sheet and jobs run by hand. If you must scan (slot capacity, customer list), use `readColumns_()`, then `readRows_()` for the rows you need. Both combine nearby reads into one call.
 - **Every Google call is slow.** Measured live: about 1.4 s without using the Sheet, and 2.5–4.4 s with 1–2 searches.
   - `onlineOf_` and `apptOf_` skip their search while the customer's row says `NOT_CLAIMED` or `NOT_BOOKED`. So **anything that adds an enquiry, booking or visit must also update that status**. Resubmitting an enquiry repairs a missed update.
   - QR lookups search Store tokens first. `secret_()` is read once per execution.
@@ -164,6 +170,16 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Dice demo:** watch-only and silent, always labelled "Example roll", and never calls the server. It's a still image with reduced motion. Tapping it does the same as the main button.
 - **Discount list:** with the headline on desktop, or closed below the first screen on phones.
 
+### Staff portal: Customers tab
+- **It's read-only.** Redeem coupons only from the Scan tab.
+- **Customer details stay in memory,** never in browser storage. Signing out or losing access must remove them from the page (`clear()`). Late replies must never bring them back or replace a newer search (`run`).
+- The list loads only when the tab is opened. It loads again after a redemption, or when the tab is reopened after 2 minutes. Opening a customer shows the list's details straight away, then loads the rest.
+- **On the server, search, filter and load pages. Don't download every customer to the phone.** Don't add a download or export without asking the client, because all staff share one login.
+- Only people who filled in the form are listed. Other players have no name or number, and unclaimed `Guest_Rolls` rows include people who never rolled.
+- Staff can edit the Sheet by hand, so dates may be in any format. Use `day()` and `when()`, not `prettyDate()` alone, which fails on other formats.
+- Class names start with `cu-`. It uses rows of cards on phones and table columns from 960 px.
+- If `staffCustomers` is unknown (older backend), the tab says it needs the latest `Code.gs`. Scanning and search still work.
+
 ### Home slideshow
 - **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the dice demo gets 25% of the visible height (at least 130 px), and the poster gets the rest of the first view, up to the full width. If the poster reaches the full width, the demo gets the extra height. Both must be fully visible without scrolling, for every type of customer.
 - **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5, for pictures 1, 2 and 3 in that order). **If pictures swap numbers, move each one's `alt`, `sparkles` and `enter` with it.** The `seconds` stay with the position. `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
@@ -205,7 +221,7 @@ These fixed long freezes and slow screens. Don't undo them.
 - **To switch to form-first:** set the Script Property `FORM_FIRST` to `YES`. **To go back:** delete it. Either change works straight away, without a new deployment. Check it using `mode` in the health check. **These aren't release steps. Don't put them next to release instructions,** because they've been mixed up before.
 - In form-first mode, `config.playFirst` is false and `guestRoll` refuses **new** rolls with `FORM_FIRST`. Existing unclaimed rolls can still be claimed.
 - If someone registered but never rolled, continue with `roll` **only** in form-first mode (or on an older backend without `playFirst`). In play-first mode, start a guest game so the form always comes after the roll.
-- **Older backend:** if `config` has no `rollsPerGame`, or the reply has no `rolls`, the game has one roll. The customer site uses form-first if `config` has no `playFirst` or `guestRoll` is unknown. If `staffScan` is unknown, the staff portal uses `staffLookup` and then `staffRedeem`.
+- **Older backend:** if `config` has no `rollsPerGame`, or the reply has no `rolls`, the game has one roll. The customer site uses form-first if `config` has no `playFirst` or `guestRoll` is unknown. If `staffScan` is unknown, the staff portal uses `staffLookup` and then `staffRedeem`. If `staffCustomers` is unknown, only the Customers tab stops working.
 - The Git tag `form-first-2026.11.30` (`262c57b`) is the last version before play-first. **Use the switch rather than restoring that version:** its backend can't claim play-first rolls.
 
 ## 7. Testing

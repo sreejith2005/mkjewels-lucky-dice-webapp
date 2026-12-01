@@ -12,6 +12,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
     <symbol id="i-scan" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="m16 16 4 4"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.2c2.1.9 3.5 2.8 3.5 5.3"/></g></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
   </defs></svg>
@@ -39,7 +40,13 @@
     </section>
 
     <!-- workspace -->
-    <section id="s-work" class="staff-grid" hidden>
+    <section id="s-work" hidden>
+      <div class="staff-tabs" role="group" aria-label="Staff portal sections">
+        <button type="button" data-tab="scan" aria-pressed="true"><svg class="icon"><use href="#i-scan"/></svg>Scan</button>
+        <button type="button" data-tab="customers" aria-pressed="false"><svg class="icon"><use href="#i-people"/></svg>Customers</button>
+      </div>
+
+      <div id="t-scan" class="staff-grid">
       <div class="scan-col">
         <div class="card scan-card">
           <p class="eyebrow">Scan customer QR</p>
@@ -54,6 +61,20 @@
         </form>
       </div>
       <div class="rec-col" id="record"><div class="card empty-rec"><p class="display gold-text">Ready to scan</p><p class="hint">Scan the customer’s QR code to redeem their coupon.</p></div></div>
+      </div>
+
+      <div id="t-customers" class="cu-page" hidden>
+        <div class="cu-head">
+          <div><h1 class="display">Customers</h1><p class="hint">Everyone who played and filled in the form, newest first. Tap a customer for more details.</p></div>
+          <button class="btn btn-ghost btn-sm" id="cu-refresh" type="button">Refresh</button>
+        </div>
+        <form class="search-row" id="cu-search" role="search"><input class="input" id="cu-q" type="search" enterkeyhint="search" maxlength="80" aria-label="Search customers" placeholder="Name, mobile, city…" autocomplete="off" /><button class="btn btn-ghost" type="submit" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button></form>
+        <div class="chips" id="cu-filters" role="group" aria-label="Filter customers"></div>
+        <p class="hint" id="cu-note" role="status"></p>
+        <div class="cu-cols" aria-hidden="true"><span>Customer</span><span>City and PIN</span><span>Winning dice</span><span>Discount</span><span>Status</span><span>Coupon</span></div>
+        <div id="cu-list"></div>
+        <button class="btn btn-ghost btn-block" id="cu-more" type="button" hidden>Show more</button>
+      </div>
     </section>
   </main>
 

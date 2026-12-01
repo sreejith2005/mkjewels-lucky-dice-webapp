@@ -128,6 +128,13 @@ ok(call('staffLookup', { staffToken: st, query: aptId }).record.customerId === w
 ok(call('staffLookup', { staffToken: st, query: '9000099999' }).code === 'NOT_FOUND', 'unknown mobile → NOT_FOUND');
 ok(lkC.record.onlineClaim === null && call('staffLookup', { staffToken: st, query: people[7 * 1000].Coupon_Code }).record.onlineClaim.id === 'OC-' + pad(7000, 6), 'online claim attached to staff record');
 
+if (call('staffCustomers', {}).code === 'STAFF_AUTH') {   // missing in older backends
+  const cl = timed('staffCustomers (first page)', () => call('staffCustomers', { staffToken: st }));
+  ok(cl.ok && cl.customers.length === 30 && cl.total === people.filter((o) => o.Coupon_Code).length + 2 && cl.customers[0].couponCode === rollNew.result.couponCode, 'customer list: first page, newest first');
+  const cq = timed('staffCustomers (search)', () => call('staffCustomers', { staffToken: st, q: mid.Mobile }));
+  ok(cq.total === 1 && cq.customers[0].customerId === mid.Customer_ID, 'customer list: search finds the middle row');
+}
+
 const vis = timed('staffVisit', () => call('staffVisit', { staffToken: st, couponCode: mid.Coupon_Code, branchId: 'BANDRA' }));
 ok(vis.ok && vis.record.visitStatus === 'VISITED' && vis.record.appointments.some((a) => a.status === 'WALK_IN'), 'check-in at 20k rows');
 ok(call('staffVisit', { staffToken: st, couponCode: mid.Coupon_Code, branchId: 'BANDRA' }).code === 'VISITED', 'double check-in blocked');
