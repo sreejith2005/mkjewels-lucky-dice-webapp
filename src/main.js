@@ -34,6 +34,7 @@ const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: 
   player: store.get(PLAYER_KEY), // secret random key of this device's unclaimed roll
   pending: null,                 // rolled but not claimed: { dice, total, offer, jackpot } only. The coupon does not exist yet
   guest: false,                  // the play view is showing a guest game (not S.result)
+  checked: false,                // the server has said whether the saved session has a reward
   playFirst: undefined           // false = form-first mode (FORM_FIRST switch) or an older backend: ask for details first
 };
 // Not checked against OFFERS: a roll made under an earlier table keeps its discount (the server's saved roll decides).
@@ -88,6 +89,10 @@ function makeStage(host, mode, opts = {}) {
   return S.Fallback ? new S.Fallback(host) : null;
 }
 /* ---------------------------------------------------------------- campaign film (home screen) */
+// To replace the film, add files with NEW names (/film/* is cached for a year), update these paths, then delete
+// `loopAt` and `duration`. They are only for this 30 s film: it loops before its end card (old campaign branding,
+// from 28.65 s). A film of any other length always plays in full.
+const FILM = { small: '/film/mk-film-720.mp4', large: '/film/mk-film-1080.mp4', loopAt: 28.2, duration: 30 };
 const film = (() => {
   const v = $('#film-video'), soundBtn = $('#film-sound'), playBtn = $('#film-play');
   const conn = navigator.connection || {};
@@ -97,7 +102,7 @@ const film = (() => {
   const load = () => {
     if (loaded) return; loaded = true;
     const big = Math.min(innerWidth, 1400) * (devicePixelRatio || 1) >= 1500 && !saveData;
-    v.src = big ? '/film/jiyo-saj-ke-1080.mp4' : '/film/jiyo-saj-ke-720.mp4';
+    v.src = big ? FILM.large : FILM.small;
   };
   const paint = () => {
     const on = !v.muted && !v.paused;
@@ -147,6 +152,8 @@ const film = (() => {
   v.addEventListener('click', () => setSound(v.muted || v.paused));
   playBtn.addEventListener('click', () => { playBtn.hidden = true; start(); });
   ['play', 'pause', 'volumechange'].forEach((ev) => v.addEventListener(ev, paint));
+  // timeupdate fires at least every 250 ms, so this always lands before the end card.
+  v.addEventListener('timeupdate', () => { if (FILM.loopAt && Math.abs(v.duration - FILM.duration) < 0.2 && v.currentTime >= FILM.loopAt) v.currentTime = 0; });
   // Never keep playing (with sound) in a background tab or behind the lock screen.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { resume = showing && !v.paused; if (resume) v.pause(); }
@@ -357,7 +364,7 @@ function buildRegistration() {
       };
       // The server issues the coupon and QR only here, for the roll it saved for this device.
       const res = claiming ? await api('claimReward', { ...details, player: playerKey() }) : await api('register', details);
-      S.session = res.session; S.firstName = res.firstName; S.result = res.result || null; store.set(SESSION_KEY, res.session);
+      S.session = res.session; S.firstName = res.firstName; S.result = res.result || null; S.checked = true; store.set(SESSION_KEY, res.session);
       if (claiming) { clearRoll(); resetRegistration(); }
       haptic(12); sfx.tap();
       enterPlay();
@@ -532,6 +539,7 @@ function prepareFun() {
 }
 async function funRoll(source, { velocity = null } = {}) {
   if (!S.game || S.fun || !reward() || current !== 'play') return;
+  $('#btn-another').disabled = true;   // a new game must not start in the middle of a fun roll
   if (!S.funReady) { prepareFun(); await delay(reduced ? 100 : 600); }
   S.fun = true; S.funReady = false;
   const btn = $('#btn-fun'); btn.disabled = true;
@@ -547,7 +555,7 @@ async function funRoll(source, { velocity = null } = {}) {
   $('#dice-readout').classList.add('on');
   $('#fun-note').innerHTML = `Just for fun. Your reward stays <b>${S.result.offer}%</b>, set by your first roll.`;
   $('.lbl', btn).textContent = 'Roll again for fun';
-  btn.disabled = false; S.fun = false;
+  btn.disabled = false; $('#btn-another').disabled = false; S.fun = false;
   if (v[0] === 6 && v[1] === 6) toast('Double six, just for fun!');
 }
 
@@ -583,12 +591,12 @@ function revealResult(r, { animate, returning } = {}) {
   } else offerEl.textContent = r.offer;
   S.fun = false; S.funReady = false;
   if (S.game) S.game.setLocked(false);
-  $('#btn-fun').disabled = false; $('.lbl', $('#btn-fun')).textContent = 'Roll again for fun';
+  $('#btn-fun').disabled = false; $('#btn-another').disabled = false; $('.lbl', $('#btn-fun')).textContent = 'Roll again for fun';
   $('#fun-note').innerHTML = `Just for fun. Your <b>${r.offer}%</b> reward is locked in and won't change.`;
   $('#claim-box').hidden = !unclaimed;
   $('#fun').hidden = unclaimed;
   if (unclaimed) {
-    $('#unlock').hidden = true; $('#revealed').hidden = true;
+    $('#unlock').hidden = true; $('#revealed').hidden = true; $('#btn-another').hidden = true;
     $('#qr-store').replaceChildren(); qrFor = null;   // nothing left over from an earlier player on this device
     return;
   }
@@ -602,6 +610,7 @@ const revealKey = (r) => `mk_ldd_revealed_${r.couponCode}`;
 function showCoupon(open, scroll) {
   $('#unlock').hidden = open;
   $('#revealed').hidden = !open;
+  $('#btn-another').hidden = !open;   // only once this coupon is saved: the next one replaces it on this device
   if (open) {
     drawQr();
     if (scroll) setTimeout(() => $('#coupon').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 80);
@@ -876,12 +885,17 @@ function paintOdds() {
   $('#odds').innerHTML = Object.entries(OFFERS).map(([t, o]) => `<li${t === '12' ? ' class="jack"' : ''}><span>${t === '12' ? '6 + 6' : t} →</span><b>${o}%</b></li>`).join('');
 }
 
-/** Home buttons: claim an unclaimed roll first, then the reward this device already has, then a new game. */
+/**
+ * Home buttons: claim an unclaimed roll first, then the reward this device already has, then a new game.
+ * A saved session counts as a reward until the server says otherwise, so a slow or failed reply never hides
+ * "Play with another number". The reward page has the same button (#btn-another).
+ */
 function paintMyReward() {
-  const has = !!(S.session && S.result), b = $('#btn-my-reward');
+  const has = !!S.session && (!!S.result || !S.checked), b = $('#btn-my-reward');
   $('.lbl', $('#btn-play')).textContent = S.pending ? `Claim my ${S.pending.offer}% off` : has ? 'View my reward' : 'Play now';
   b.hidden = !has;
   b.textContent = S.pending ? 'View my reward' : 'Play with another number';
+  $('#btn-another').textContent = S.pending ? `Claim my ${S.pending.offer}% off` : 'Play with another number';
 }
 /** Straight to the dice. The form comes after the roll (or before it on an older backend). */
 function newGame() { if (S.playFirst === false) openForm(); else enterPlay({ guest: true }); }
@@ -915,6 +929,10 @@ $('#btn-my-reward').addEventListener('click', () => {
   sfx.tap(); haptic(8);
   if (S.pending) openMyReward($('#btn-my-reward')); else newGame();
 });
+$('#btn-another').addEventListener('click', () => {
+  sfx.tap(); haptic(8);
+  newGame();                          // an unclaimed roll is shown again, never replaced
+});
 $$('[data-home]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); goHome(); }));
 $$('[data-back]').forEach((b) => b.addEventListener('click', () => { history.pushState({}, '', location.pathname); if (S.session) { restoreSession().then((ok) => (ok && S.result ? enterPlay({ returning: true }) : goHome())); } else goHome(); }));
 addEventListener('popstate', () => route());
@@ -923,7 +941,7 @@ async function restoreSession() {
   if (!S.session) return false;
   try {
     const res = await api('restore', { session: S.session });
-    S.firstName = res.firstName; S.result = res.result;
+    S.firstName = res.firstName; S.result = res.result; S.checked = true;
     paintMyReward();
     return true;
   } catch (err) {

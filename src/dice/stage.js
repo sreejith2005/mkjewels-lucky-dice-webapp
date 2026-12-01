@@ -127,7 +127,7 @@ function dieMaterials(size, env, logo) {
   });
 }
 
-/** Plum velvet (the Jiyo Saj Ke campaign colour) with a gold-foil MK logo, campaign line and inlay. */
+/** Plum velvet with a centred gold-foil MK logo and inlay. */
 function velvetTextures(w, d, logo, hi) {
   const L = hi ? 2048 : 1280, W = Math.round(w >= d ? L : L * w / d), H = Math.round(w >= d ? L * d / w : L);
   const px = W / w;                                   // pixels per world unit
@@ -139,12 +139,9 @@ function velvetTextures(w, d, logo, hi) {
     g.strokeRect(inset + 0.1 * px, inset + 0.1 * px, W - inset * 2 - 0.2 * px, H - inset * 2 - 0.2 * px);
     g.save(); g.translate(W / 2, H / 2);
     if (logo) {
-      const lh = Math.min(w, d) * 0.34 * px, lw = lh * logo.width / logo.height;
-      g.drawImage(tinted(logo, colour), -lw / 2, -lh - Math.min(w, d) * 0.06 * px, lw, lh);
+      const lh = Math.min(w, d) * 0.42 * px, lw = lh * logo.width / logo.height;
+      g.drawImage(tinted(logo, colour), -lw / 2, -lh / 2, lw, lh);
     }
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = colour;
-    g.font = `400 ${Math.min(w, d) * 0.1 * px}px 'Great Vibes', cursive`;
-    g.fillText('Jiyo Saj Ke', 0, Math.min(w, d) * 0.06 * px);
     g.restore();
   };
   const map = canvasTex(W, (g) => {
@@ -256,10 +253,9 @@ export class DiceStage {
     this.buildTray();
     this.buildDice();
     if (logoUrl) {
-      // brand the felt and the "1" faces once the logo (and the campaign script font) are ready
+      // brand the felt and the "1" faces once the logo is ready
       const img = new Image();
-      const fonts = document.fonts ? document.fonts.load("400 40px 'Great Vibes'").catch(() => {}) : Promise.resolve();
-      img.onload = () => fonts.then(() => { if (!this.disposed) this.applyBrand(img); });
+      img.onload = () => { if (!this.disposed) this.applyBrand(img); };
       img.src = logoUrl;
     }
     this.buildParticles();
