@@ -52,7 +52,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
    - A single unclaimed roll from before this change (blank `All_Rolls`) keeps its discount and gets the missing rolls the next time `guestRoll` is called.
    - Each game gets one coupon. `Participants.Game_ID` = `Roll_ID` (the game's ID) is the source of truth. A retry with the same number returns the same coupon; another number gets `ROLL_USED`. In `Guest_Rolls`, the dice columns show the first roll until the claim, then the winning roll. `Rolls_Used` is how many were thrown.
    - Known limit: private mode or cleared data allows a new unclaimed game. Each number still gets only one coupon.
-4. **Never offer a new game while one is unclaimed**, or people could keep rolling for 40%. The only extra rolls are the ones left in the current game. In that case, "Play with another number" opens the form for the unclaimed roll.
+4. **Never offer a new game while one is unclaimed**, or people could keep rolling for 40%. The only extra rolls are the ones left in the current game. In that case, "Play with another number" continues the unclaimed game. **The form is never the first thing customers see:** it opens the dice if rolls are left, otherwise the result. It opens the form only from a result with no rolls left.
 5. **One coupon per mobile number (country code + number) per campaign.** A number that already has a coupon gets `ALREADY_PLAYED`, and its coupon is never shown. A number that registered but never rolled can register or claim. Repeating `roll` in the same session returns the same result.
 6. **One redemption per coupon**, across online and in-store. Customer, coupon, booking and redemption changes must be made inside `withLock_()`. Audit and error log rows may be written outside it.
 7. **Only signed-in staff can redeem.** Opening a QR link (`resolve`) and `staffLookup` never change a coupon. In the staff portal:
@@ -91,7 +91,7 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 | `src/gas-shim.js` | Apps Script emulator. Runs `Code.gs` **unchanged** in tests and preview mode. |
 | `src/preview-backend.js` | Preview mode: runs the backend in the browser, using `localStorage`. |
 | `src/lib/` | `ui` (DOM helpers, calendar), `phone` (number rules), `qr`, `keepsakes` (coupon image), `audio`, `haptics`, `motion` (shake), `fx` (confetti), `errors` (error reports). |
-| `src/styles/` | `base.css` (design tokens, shared parts), `app.css` (customer app, also loaded by the staff portal), `staff.css` (staff portal). **`staff.js` loads `app.css` too, so check for class name clashes.** |
+| `src/styles/` | `base.css` (design tokens, shared parts), `app.css` (customer app, also loaded by the staff portal), `staff.css` (staff portal). **`staff.js` loads `app.css` too, so check for class name clashes.** Never style a plain `.show` class, because pop-up messages use it (`#toast.show`). It once turned every message into a huge black box. |
 | `src/slideshow.config.js` | **Home slideshow: pictures, seconds per picture and transitions. Change timings only here.** |
 | `src/lib/slideshow.js`, `slideshow-gl.js` | Home slideshow: loading, timing and controls, and its WebGL effects (one hand-written shader, no library). |
 | `public/brand/` | Official logo (**never redraw or recolour the logo file**) and the slideshow pictures (named `1`, `2` and `3`, any image type). |
@@ -153,8 +153,8 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Once the form is sent, there are no more rolls** (`sent`), even after a refresh, unless the server clearly refuses it. If its reply is lost, the coupon may already exist, and another roll could show a better discount than the coupon has.
 - **Number of rolls:** use `rollsPerGame()`. It's 1 until `config` sends `rollsPerGame`, so don't add it to `DEFAULT_CONFIG` or write "3 rolls" in the HTML. Otherwise, the site would promise 3 rolls on an older backend.
 - **Coupon:** after the form, customers first see the discount and **Download my coupon**. Downloading saves `couponPng()` and then shows the coupon, claim options and sharing. `mk_ldd_revealed_<code>` remembers this. Returning customers see the coupon straight away.
-- **Home buttons (`paintMyReward`):** the main button is **Claim my X% off** if a roll is unclaimed, **View my reward** if there's a coupon, or **Play now**. If there's both a coupon and an unclaimed roll, **View my reward** is the second button. **Play with another number** (`#btn-again`) is always the small last button, except for new visitors. A saved session counts as a coupon until the server says otherwise (`S.checked`), so slow or failed replies don't hide the buttons.
-- **Play with another number (`playAgain`):** if a roll is unclaimed, open its form (rule 4). Otherwise, download the current coupon if it hasn't been saved yet, because the next one replaces it on this device. Then start a new game. Positions:
+- **Home buttons (`paintMyReward`):** the main button is **Continue: n rolls left** if an unclaimed game has rolls left (it opens the result, with Roll again and Avail), **Claim my X% off** if an unclaimed game has none left, **View my reward** if there's a coupon, or **Play now**. If there's both a coupon and an unclaimed roll, **View my reward** is the second button. **Play with another number** (`#btn-again`) is always the small last button, except for new visitors. A saved session counts as a coupon until the server says otherwise (`S.checked`), so slow or failed replies don't hide the buttons.
+- **Play with another number (`playAgain`):** If a game is unclaimed, continue it (rule 4). Otherwise, download the current coupon if it hasn't been saved yet, because the next one replaces it on this device. Then start a new game. Positions:
   - After a roll: in `#claim-box`. Before the coupon is downloaded: in `#unlock`.
   - Reward page: by the dice and under the coupon on phones (`.only-phone`), or under the discount on desktop (`.only-desk`).
   - At the top of the claim pages, if the device has a session.
@@ -164,12 +164,17 @@ Tests cover many of these. Don't weaken a rule or its test to make a change pass
 - **Discount list:** with the headline on desktop, or closed below the first screen on phones.
 
 ### Home slideshow
-- **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the slideshow takes the leftover height. The dice demo is kept short there, and shorter still when there are extra buttons.
+- **Pictures:** 3:4 posters with text near the edges, so **never crop them**. On upright phones, the slideshow takes the leftover height. **The dice demo must be visible without scrolling and big enough to see the dice (by request):** about 25% of the visible height and at least 130 px, or 20% and at least 116 px with extra buttons.
 - **Timing:** `seconds` is how long a picture stays fully on screen (now 3, 3 and 5, for pictures 1, 2 and 3 in that order). **If pictures swap numbers, move each one's `alt`, `sparkles` and `enter` with it.** The `seconds` stay with the position. `TRANSITION_SECONDS` (1.6) is added between pictures. A picture stays until the next one has loaded, and any that fail to load are skipped.
 - **Transitions:** each one takes its idea from the picture it introduces: `silk` (folds of cloth), `facets` (a cut diamond, opening from the picture's first sparkle) and `dust` (gold dust). Keep them gold and warm, never rainbow or neon. Between transitions, use only the slow zoom, one sweep of light and small glints, so the text stays easy to read and skin isn't washed out.
 - **Fallback:** the `<img>`s under the canvas always crossfade. Customers see this with reduced motion, without WebGL, after a lost WebGL context, or on slow devices (two transitions in a row under 20 fps). Keep it working.
 - **Controls:** a pause button (needed for accessibility), swipe, and press and hold to pause. **No progress bars (by request).** It stops when the customer leaves home or the tab is hidden. It has its own small WebGL context, created once per visit and separate from the dice.
 - **To replace a picture:** delete the old file and add the new one with the same name (`1`, `2` or `3`) as a `.jpg`, `.jpeg`, `.png`, `.webp` or `.avif`, then push. `virtual:posters` (`vite.config.js`) finds it, and **the build fails if a poster is missing or has two files**. Use a 3:4 image, because other shapes are trimmed. If the content or layout changed, update its `alt` and `sparkles`. Any discounts shown must match `CONFIG.OFFER_TABLE`. The file names can stay the same, so don't give them a long cache. The large original files in `public/brand/` are git-ignored, so don't commit them.
+
+### Home screen height
+- **Use `--app-h`, not `100vh` or `100svh`,** for the home screen's height. `fitHome()` sets it to the height people can really see, because some phones and in-app browsers also count their own bars. It measures only at the top of the page, or when the screen is turned or resized.
+- `html[data-short]` (visible height up to 640 px) makes the home screen more compact. Don't use a `max-height` media query for this, because it has the same problem.
+- In tests, also make `visualViewport.height` smaller than the viewport, and check what pop-up messages look like.
 
 ### Keep it fast
 These fixed long freezes and slow screens. Don't undo them.

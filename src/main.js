@@ -123,11 +123,31 @@ let current = null;
 function go(name, { scroll = true } = {}) {
   views.forEach((v) => { v.hidden = v.dataset.view !== name; });
   current = name;
-  if (name === 'welcome') { slideshow.show(); demo.show(); } else { slideshow.leave(); demo.leave(); }
+  if (name === 'welcome') { fitHome(true); slideshow.show(); demo.show(); } else { slideshow.leave(); demo.leave(); }
   if (name !== 'play') disposeGame();
   if (scroll) window.scrollTo(0, 0);
   document.title = { welcome: 'MK Jewels – Lucky Double Dice', register: 'Your details · MK Jewels', play: 'Your roll · MK Jewels', online: 'Shop online · MK Jewels', store: 'Book a store visit · MK Jewels' }[name] || document.title;
 }
+
+/**
+ * Home must fit on one screen, but some phones and in-app browsers report a height that includes their own bars.
+ * So use the height people can really see. While the page is scrolled, the address bar may be hidden, so only
+ * measure at the top, or when the screen is turned or resized.
+ */
+let homeWidth = 0;
+function fitHome(force) {
+  const vv = window.visualViewport;
+  if (current !== 'welcome' || (vv && vv.scale > 1.01)) return;   // not while zoomed in
+  if (!force && innerWidth === homeWidth && scrollY > 2) return;
+  homeWidth = innerWidth;
+  const h = Math.round(vv && vv.height ? Math.min(innerHeight, vv.height) : innerHeight);
+  if (!h) return;
+  document.documentElement.style.setProperty('--app-h', `${h}px`);
+  document.documentElement.toggleAttribute('data-short', h <= 640);   // a more compact home screen
+}
+addEventListener('resize', () => fitHome());
+addEventListener('pageshow', () => fitHome());
+if (window.visualViewport) visualViewport.addEventListener('resize', () => fitHome());
 
 /** The 3D engine loads after the first screen is showing, in small steps. */
 let engineP = null;
@@ -622,7 +642,7 @@ function revealResult(r, { animate, returning, latest } = {}) {
   paintRolls(r, left);
   $('#r-jackpot').hidden = !r.jackpot;
   $('#dice-readout').innerHTML = `<span>${shown[0]} + ${shown[1]} = <b>${shown[0] + shown[1]}</b></span>`;
-  requestAnimationFrame(() => $('#dice-readout').classList.add('on'));
+  requestAnimationFrame(() => { if (playView.dataset.state === 'won') $('#dice-readout').classList.add('on'); });   // not if they already tapped Roll again
   $('#r-code').textContent = r.couponCode || '—';
   $('#r-valid').textContent = unclaimed ? '' : r.status === 'REDEEMED' ? 'Redeemed' : r.status === 'EXPIRED' ? `Expired on ${prettyDate(r.expiresOn)}` : `Valid until ${prettyDate(r.expiresOn)}`;
   $('#coupon').classList.toggle('is-done', done);
@@ -993,19 +1013,31 @@ function paintOdds() {
  */
 function paintMyReward() {
   const has = !!S.session && (!!S.result || !S.checked);
-  $('.lbl', $('#btn-play')).textContent = S.pending ? `Claim my ${S.pending.offer}% off` : has ? 'View my reward' : 'Play now';
+  const left = rollsLeft(S.pending);
+  $('.lbl', $('#btn-play')).textContent = left ? `Continue: ${rollsText(left)}` : S.pending ? `Claim my ${S.pending.offer}% off` : has ? 'View my reward' : 'Play now';
   $('#btn-my-reward').hidden = !(has && S.pending);   // otherwise the main button already opens it
   $('#btn-again').hidden = !has && !S.pending;        // always the last button, under View my reward
 }
 const lockAnother = (on) => $$('[data-another]').forEach((x) => { x.disabled = on; });
 /**
- * A new game for another number. A roll that hasn't been claimed must be claimed first, so this opens its form:
- * never a new roll, or people could keep rolling for a better discount. The next coupon replaces this one on
+ * A new game for another number. An unclaimed game must be finished and claimed first, never replaced by a new one,
+ * or people could keep rolling for a better discount. The form is never the first thing they see: this opens the
+ * dice if rolls are left, then the result, and only from the result does it open the form. The next coupon replaces this one on
  * this device, so it's saved to the phone first if that hasn't happened yet.
  */
 async function playAgain(btn) {
   if (/[?&]c=/.test(location.search)) history.pushState({}, '', location.pathname);   // leaving a claim page
-  if (S.pending) { openForm({ claimFirst: true }); return; }
+  if (S.pending) {
+    const onResult = current === 'play' && S.guest;
+    if (rollsLeft(S.pending)) {   // straight to the dice (their title shows the roll number and the best so far)
+      if (!onResult) enterPlay({ guest: true });
+      rollAgain();
+    } else if (!onResult) {   // show what they won before asking for their details
+      enterPlay({ guest: true });
+      toast(`Avail your ${S.pending.offer}% first. Then you can play with another number.`);
+    } else openForm({ claimFirst: true });
+    return;
+  }
   const r = S.result;
   if (r && r.status === 'ACTIVE' && store.get(revealKey(r)) !== '1') {
     btn.disabled = true;
@@ -1117,6 +1149,7 @@ function paintRollCount() {
   const n = rollsPerGame();
   $('.campaign .eyebrow').textContent = n > 1 ? `Lucky Double Dice · Best of ${n} rolls` : 'Lucky Double Dice';
   paintHowToEyebrow();
+  paintMyReward();
   if (current !== 'play' || S.rolling) return;
   if (playView.dataset.state === 'ready') paintReadyTitle();
   else if (S.guest && S.pending) paintRolls(S.pending, rollsLeft(S.pending));
