@@ -1,6 +1,6 @@
 # MK JEWELS – Lucky Double Dice
 
-A mobile-first campaign web app. Customers register, roll two physically simulated 3D gold dice, win 20–50% off making charges, and claim the reward online or at a store using two separate QR codes. Every record lands in your Google Sheet.
+A mobile-first campaign web app. Customers register, roll two physically simulated 3D gold dice, win 20–40% off making charges, and claim the reward online or at a store using two separate QR codes. Every record lands in your Google Sheet.
 
 | Piece | Technology | Why |
 |---|---|---|
@@ -27,7 +27,7 @@ A mobile-first campaign web app. Customers register, roll two physically simulat
    Copy the **Web app URL** (it ends in `/exec`).
 
 7. **Health check:** open the Web app URL in a browser. You should see something like
-   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.11.30-4","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
+   `{"ok":true,"service":"MK JEWELS LUCKY DOUBLE DICE","version":"2026.12.01-1","mode":"play-first","campaignActive":true,"time":"2026-11-28 14:05:00"}`.
    `version` is the `VERSION` constant at the top of `Code.gs`, so you can confirm which backend is live. `campaignActive` is `false` outside the campaign dates or when `CAMPAIGN_ACTIVE` is off.
 
 > Every time you change `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same. Then reload the health-check URL and check that `version` changed.
@@ -57,7 +57,7 @@ It refuses to run unless `CONFIRM_RESET` is exactly `YES`, and it deletes `CONFI
 ```bash
 npm install
 cp .env.example .env      # then fill in the two values
-npm test                  # 268 backend checks + 30 checks at 20,000 participants + physics planner checks
+npm test                  # 272 backend checks + 30 checks at 20,000 participants + physics planner checks
 npm run build             # outputs ./dist
 npm run preview:vercel    # optional: serve dist/ locally with the production security headers
 ```
@@ -107,7 +107,9 @@ Then:
 
 | Total | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 (6+6) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Off making charges | 20% | 22% | 24% | 26% | 28% | 30% | 33% | 36% | 40% | 45% | **50% jackpot** |
+| Off making charges | 20% | 21% | 23% | 24% | 25% | 27% | 29% | 31% | 33% | 37% | **40% jackpot** |
+
+Table changes apply only to new rolls. Rolls already made, claimed or not, and issued coupons keep their discount. After a change, run `setup` once to update the discount breakdown in `Dashboard`.
 
 **How the dice land on the server's result:** the server rolls first, using a cryptographically secure random source, and saves the result. The phone then runs a full physics simulation of your throw, with gravity, bounces, friction, and dice hitting each other and the gold rim. It checks the trajectory, rejecting any where a die rests on an edge, hits an invisible wall or ends against the rim. Once a good trajectory is found, it relabels the cube's faces before the throw starts, so the face that physically lands on top is the official result. What you see is genuine physics, and the numbers never change after landing. All 36 combinations are verified in tests. Sounds and phone vibrations are driven by the actual collisions.
 

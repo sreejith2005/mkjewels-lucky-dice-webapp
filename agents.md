@@ -4,7 +4,7 @@ Instructions for any AI coding agent (or developer) working in this repo. Read t
 
 ## What this is
 This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond jewellery, est. 1999, Mumbai | Ahmedabad).
-- A customer opens the site (or a friend's invite link `?ref=CODE`) and **plays straight away, with no form**: they roll two realistic 3D gold dice and win 20–50% off **making charges**.
+- A customer opens the site (or a friend's invite link `?ref=CODE`) and **plays straight away, with no form**: they roll two realistic 3D gold dice and win 20–40% off **making charges**.
 - To avail the discount they fill in the form. **Only then does the server create the coupon and QR codes.** Each mobile number gets one coupon.
 - They claim the reward with one of two QR codes: **Online Claim** (enquiry) or **Store Visit** (appointment).
 - Staff scan the QR in the staff portal, which redeems the coupon **straight away, once**. No branch, form or visit check-in (by request).
@@ -14,7 +14,7 @@ This is a mobile-first campaign web app for MK Jewels (luxury gold and diamond j
 ```bash
 npm install
 npm run dev            # http://localhost:5173 — PREVIEW MODE (no backend needed, see below)
-npm test               # backend business rules (268 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
+npm test               # backend business rules (272 checks) + 20,000-participant scale test (30 checks, prints timings) + physics planner. Must pass.
 npm run build          # production build → dist/ (needs VITE_API_URL in .env; fails on Vercel production without it)
 npm run preview        # serve dist/
 npm run preview:vercel # serve dist/ with the vercel.json headers (CSP, Permissions-Policy, caching) applied locally
@@ -61,7 +61,8 @@ python3 tests/dice_faces.py         # renders all 36 dice combos and asserts the
 
 ## Non-negotiable invariants (tests enforce most — do not weaken them)
 1. **Results are decided on the server only.** `secureDie_()` uses a crypto-secure UUID with rejection sampling. The browser never chooses or sends dice values or discounts.
-2. **Offer table:** `CONFIG.OFFER_TABLE` = 2:20, 3:22, 4:24, 5:26, 6:28, 7:30, 8:33, 9:36, 10:40, 11:45, 12:50. 50% only for 6+6. The discount applies to **making charges only**. If the table ever changes, update it in all of these places: `Code.gs`, `tests/backend.test.mjs` (`expected`), `SHEETS.terms` in `src/main.js`, `README.md`, and the `offers` list in `buildDashboard_()`.
+2. **Offer table:** `CONFIG.OFFER_TABLE` = 2:20, 3:21, 4:23, 5:24, 6:25, 7:27, 8:29, 9:31, 10:33, 11:37, 12:40. 40% only for 6+6. The discount applies to **making charges only**. If the table ever changes, update it in all of these places: `Code.gs`, `tests/backend.test.mjs` (`expected`), `SHEETS.terms` in `src/main.js`, `OFFERS` and the share text in `src/main.js`, `index.html` (headline and both descriptions), `README.md`, and this file. Add any dropped percentages to `CONFIG.PAST_OFFERS`, so the Dashboard still counts earlier coupons.
+   - **A new table applies only to new rolls.** `claimReward` uses the roll's saved `Offer_Percent` and never recalculates it from the dice. The site must not check a saved unclaimed roll against `OFFERS`.
 3. **No coupon or QR without the form.** `guestRoll` saves the dice in `Guest_Rolls` and may return only `{dice, total, offer, jackpot}`: never a coupon code, QR token, session or ID. `claimReward` validates the full form, then issues the coupon under the lock using the **saved** dice. Anything the browser sends for dice or offer is ignored. Hiding buttons is never the protection.
    - One roll per device key (random, in `localStorage` `mk_ldd_player`; only its hash is stored). Repeats return the same roll, so retries are safe.
    - One coupon per roll: `Participants.Game_ID` = `Roll_ID` is the source of truth. A retry with the same number returns the same coupon; another number gets `ROLL_USED`.

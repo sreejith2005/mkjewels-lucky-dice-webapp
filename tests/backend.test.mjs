@@ -14,16 +14,16 @@ const sheet = (n) => rt.state.sheets[n];
 const staffPin = sheet('Staff')[1][2];
 
 section('Discount table — all 36 combinations');
-const expected = { 2: 20, 3: 22, 4: 24, 5: 26, 6: 28, 7: 30, 8: 33, 9: 36, 10: 40, 11: 45, 12: 50 };
-let fifty = 0;
+const expected = { 2: 20, 3: 21, 4: 23, 5: 24, 6: 25, 7: 27, 8: 29, 9: 31, 10: 33, 11: 37, 12: 40 };
+let top = 0;
 for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) {
   const o = rt.offerFor_(a, b);
   ok(o === expected[a + b], `${a}+${b} → ${o}`);
-  ok(o >= 20 && o <= 50, `range ${a}+${b}`);
-  if (o === 50) { fifty++; ok(a === 6 && b === 6, '50% only on double six'); }
+  ok(o >= 20 && o <= 40, `range ${a}+${b}`);
+  if (o === 40) { top++; ok(a === 6 && b === 6, '40% only on double six'); }
 }
-ok(fifty === 1, 'exactly one combination gives 50%');
-console.log('  36/36 combinations map correctly; 50% only for 6+6');
+ok(top === 1, 'exactly one combination gives 40%');
+console.log('  36/36 combinations map correctly; 40% only for 6+6');
 
 section('Secure dice are fair (60,000 rolls)');
 const freq = [0, 0, 0, 0, 0, 0, 0];
@@ -269,6 +269,17 @@ ok(legacy.ok && c3.ok && c3.session === legacy.session && PP().length === rowsAf
 rt.CONFIG.CAMPAIGN_ACTIVE = false;
 ok(call('guestRoll', { player: key('c') }).code === 'CLOSED' && call('claimReward', { ...form, player: key('b') }).code === 'CLOSED', 'no rolls or claims when the campaign is off');
 rt.CONFIG.CAMPAIGN_ACTIVE = true;
+
+section('Changing the discount table keeps discounts already won');
+call('guestRoll', { player: key('p') });
+const oldRoll = GR()[GR().length - 1];
+Object.entries({ Dice_1: '5', Dice_2: '6', Dice_Total: '11', Offer_Percent: '45', Is_Jackpot: 'NO' }).forEach(([k, v]) => { oldRoll[GR()[0].indexOf(k)] = v; });   // rolled under the old table
+ok(rt.offerFor_(5, 6) === 37 && call('guestRoll', { player: key('p') }).roll.offer === 45, 'an unclaimed roll still shows its 45%, although 11 now gives 37%');
+const kept = call('claimReward', { ...form, phone: '9811100008', player: key('p'), offer: 50 });
+ok(kept.ok && kept.result.offer === 45 && col(PP()[PP().length - 1], 'Offer_Percent') === '45', 'claiming it gives a 45% coupon, not 37% (and not 50% sent by the browser)');
+ok(call('restore', { session: kept.session }).result.offer === 45 && call('resolve', { token: kept.result.storeToken }).reward.offer === 45, 'a coupon already issued keeps its discount');
+const dash = sheet('Dashboard').map((r) => String(r[0])).filter((v) => /% OFF$/.test(v)).map((v) => parseInt(v, 10));
+ok(dash.join() === '20,21,22,23,24,25,26,27,28,29,30,31,33,36,37,40,45,50', 'Dashboard counts new and earlier discounts, each once');
 
 section('Form-first switch (Script Property FORM_FIRST = YES)');
 const health = () => JSON.parse(rt.doGet().getContent());

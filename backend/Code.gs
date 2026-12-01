@@ -13,7 +13,7 @@
 
 /* =========================== CONFIGURATION =========================== */
 // Bump on every backend change (shown by the health check: GET <web-app URL>).
-const VERSION = '2026.11.30-4';
+const VERSION = '2026.12.01-1';
 
 const CONFIG = {
   CAMPAIGN_ID: 'LDD-2026',
@@ -27,7 +27,8 @@ const CONFIG = {
   SOURCE: 'MK JEWELS LUCKY DOUBLE DICE',
 
   // Official discount table (dice total → % off making charges). Do not edit mid-campaign.
-  OFFER_TABLE: { 2: 20, 3: 22, 4: 24, 5: 26, 6: 28, 7: 30, 8: 33, 9: 36, 10: 40, 11: 45, 12: 50 },
+  OFFER_TABLE: { 2: 20, 3: 21, 4: 23, 5: 24, 6: 25, 7: 27, 8: 29, 9: 31, 10: 33, 11: 37, 12: 40 },   // new rolls only: saved rolls and coupons keep their discount
+  PAST_OFFERS: [22, 26, 28, 30, 36, 45, 50],   // from earlier tables; kept so the Dashboard still counts those coupons
 
   BRANCHES: [
     { id: 'BANDRA',        name: 'Bandra',             city: 'Mumbai' },
@@ -266,7 +267,7 @@ function actClaimReward_(p) {
     const owner = claimedBy(r);
     if (owner) return { row: owner, existing: true };
     const d = draftParticipant_(v, referrer);
-    issueCoupon_(d.row, Number(r.Dice_1), Number(r.Dice_2), r.Roll_ID, r.Rolled_At);
+    issueCoupon_(d.row, Number(r.Dice_1), Number(r.Dice_2), r.Roll_ID, r.Rolled_At, Number(r.Offer_Percent));
     saveParticipant_(d, v, referrer);
     Object.assign(r, { Status: 'CLAIMED', Claimed_At: nowStr_(), Customer_ID: d.row.Customer_ID, Coupon_Code: d.row.Coupon_Code });
     writeRow_(sheet_(SHEETS.ROLLS), r._row, r);
@@ -276,12 +277,15 @@ function actClaimReward_(p) {
   return reply(out.row, out.existing);
 }
 
-/** Puts a saved dice result and a new coupon on a participant row (does not write it). Call inside the lock. */
-function issueCoupon_(row, d1, d2, gameId, rolledAt) {
+/**
+ * Puts a saved dice result and a new coupon on a participant row (does not write it). Call inside the lock.
+ * `offer` is the discount saved with the roll: customers get what they were shown, even if OFFER_TABLE changes before they claim.
+ */
+function issueCoupon_(row, d1, d2, gameId, rolledAt, offer) {
   const seq = nextSeq_('COUPON', 1);
   const coupon = CONFIG.COUPON_PREFIX + '-' + istParts_(new Date()).y + '-' + pad_(seq, 6);
   return Object.assign(row, {
-    Updated_At: nowStr_(), Game_ID: gameId || 'G-' + pad_(seq, 6), Dice_1: d1, Dice_2: d2, Dice_Total: d1 + d2, Offer_Percent: offerFor_(d1, d2),
+    Updated_At: nowStr_(), Game_ID: gameId || 'G-' + pad_(seq, 6), Dice_1: d1, Dice_2: d2, Dice_Total: d1 + d2, Offer_Percent: offer || offerFor_(d1, d2),
     Is_Jackpot: (d1 === 6 && d2 === 6) ? 'YES' : 'NO', Rolled_At: rolledAt || nowStr_(), Coupon_Code: coupon,
     Coupon_Issue_Date: todayStr_(), Coupon_Expiry_Date: addDays_(todayStr_(), CONFIG.COUPON_VALIDITY_DAYS), Coupon_Status: 'ACTIVE',
     Online_QR_ID: 'QRO-' + pad_(seq, 6), Online_Token_Hash: sha256Hex_(qrToken_('ONLINE', coupon)),
@@ -1054,7 +1058,8 @@ function buildDashboard_() {
     ['', ''],
     ['Discount distribution', 'Coupons']
   ];
-  const offers = [20, 22, 24, 26, 28, 30, 33, 36, 40, 45, 50];
+  const offers = Object.keys(CONFIG.OFFER_TABLE).map(function (t) { return CONFIG.OFFER_TABLE[t]; }).concat(CONFIG.PAST_OFFERS)
+    .filter(function (o, i, a) { return a.indexOf(o) === i; }).sort(function (a, b) { return a - b; });
   offers.forEach(function (o) { rows.push([o + '% OFF', '=COUNTIF(' + col(P, 'Offer_Percent') + ',"' + o + '")']); });
   sh.getRange(1, 1, rows.length, 2).setValues(rows);
   sh.getRange(1, 1).setFontSize(16).setFontWeight('bold').setFontColor('#C9A45C');

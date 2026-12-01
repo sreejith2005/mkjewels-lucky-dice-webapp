@@ -28,7 +28,7 @@ const DEFAULT_CONFIG = {
   interests: ['Gold Jewellery', 'Diamond Jewellery', 'Bridal Jewellery', 'Necklace', 'Earrings', 'Bangles', 'Bracelet', 'Rings', 'Pendant', 'Mangalsutra', 'Other'],
   today: istToday()
 };
-const OFFERS = { 2: 20, 3: 22, 4: 24, 5: 26, 6: 28, 7: 30, 8: 33, 9: 36, 10: 40, 11: 45, 12: 50 };
+const OFFERS = { 2: 20, 3: 21, 4: 23, 5: 24, 6: 25, 7: 27, 8: 29, 9: 31, 10: 33, 11: 37, 12: 40 };
 
 const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: '', result: null, claim: null, game: null, fun: false, stageMod: null, ref: '',
   player: store.get(PLAYER_KEY), // secret random key of this device's unclaimed roll
@@ -36,7 +36,8 @@ const S = { config: DEFAULT_CONFIG, session: store.get(SESSION_KEY), firstName: 
   guest: false,                  // the play view is showing a guest game (not S.result)
   playFirst: undefined           // false = form-first mode (FORM_FIRST switch) or an older backend: ask for details first
 };
-try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && OFFERS[p.total] === p.offer && p.dice[0] + p.dice[1] === p.total) S.pending = p; } catch (e) { /* none saved */ }
+// Not checked against OFFERS: a roll made under an earlier table keeps its discount (the server's saved roll decides).
+try { const p = JSON.parse(store.get(ROLL_KEY)); if (S.player && p && Number.isInteger(p.offer) && p.offer > 0 && p.offer <= 100 && OFFERS[p.total] && p.dice[0] + p.dice[1] === p.total) S.pending = p; } catch (e) { /* none saved */ }
 /** The claimed reward on screen, if any. */
 const reward = () => (S.guest ? null : S.result);
 /** Saved before the first request, so a retry or refresh gets the same roll. */
@@ -660,7 +661,7 @@ function bindResultActions() {
   $('#btn-share-copy').addEventListener('click', async () => {
     const link = inviteLink(S.result);
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-      try { await navigator.share({ title: 'MK Jewels Lucky Double Dice', text: 'Roll the golden dice and win up to 50% off making charges at MK Jewels.', url: link }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      try { await navigator.share({ title: 'MK Jewels Lucky Double Dice', text: 'Roll the golden dice and win up to 40% off making charges at MK Jewels.', url: link }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
     if (await copyText(link)) { const l = $('#btn-share-copy .lbl'); l.textContent = 'Link copied'; haptic(8); setTimeout(() => { l.textContent = 'Copy link'; }, 1800); }
   });
@@ -841,8 +842,8 @@ const SHEETS = {
   terms: ['Terms & Conditions', `
     <ul>
       <li>The offer applies <b>only to making charges</b>. It does not apply to the metal value, stones, taxes or the full invoice.</li>
-      <li>Your discount is set by the official dice result recorded by MK Jewels: totals of 2 → 20%, 3 → 22%, 4 → 24%, 5 → 26%, 6 → 28%, 7 → 30%, 8 → 33%, 9 → 36%, 10 → 40%, 11 → 45%, and 12 (double six) → 50%.</li>
-      <li>Every roll wins at least 20%. The 50% reward applies only to a double six.</li>
+      <li>Your discount is set by the official dice result recorded by MK Jewels: totals of 2 → 20%, 3 → 21%, 4 → 23%, 5 → 24%, 6 → 25%, 7 → 27%, 8 → 29%, 9 → 31%, 10 → 33%, 11 → 37%, and 12 (double six) → 40%.</li>
+      <li>Every roll wins at least 20%. The 40% reward applies only to a double six.</li>
       <li>One participation per mobile number per campaign. The coupon is issued only after you submit your details.</li>
       <li>The coupon is valid until the expiry date shown on it and can be redeemed once, either online or in store.</li>
       <li>MK Jewels staff will verify the registered mobile number and coupon at redemption.</li>
